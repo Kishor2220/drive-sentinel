@@ -1,0 +1,83 @@
+"""Local YuNet/SFace inference with no raw-image retention.
+
+The runtime models are intentionally kept out of the repository.  Their paths
+come from the verified model cache populated by ``tools/fetch_models.py``.
+"""
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class IdentityError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Observation:
+    embedding: list[float]
+    quality: dict
+
+
+class OpenCVIdentity:
+    """CPU inference adapter around OpenCV's official YuNet and SFace APIs."""
+
+    def __init__(self, detector_path=None, recognizer_path=None, threshold=.363):
+        self.detector_path = Path(detector_path or os.environ.get("DRIVE_SENTINEL_YUNET", ""))
+        self.recognizer_path = Path(recognizer_path or os.environ.get("DRIVE_SENTINEL_SFACE", ""))
+        self.threshold = float(os.environ.get("DRIVE_SENTINEL_FACE_THRESHOLD", threshold))
+        if not 0 < self.threshold < 1:
+            raise IdentityError("Face threshold must be between zero and one.")
+
+    def _models(self):
+        if not self.detector_path.is_file() or not self.recognizer_path.is_file():
+            raise IdentityError("Face models are unavailable. Run tools/fetch_models.py, then configure DRIVE_SENTINEL_YUNET and DRIVE_SENTINEL_SFACE.")
+        try:
+            import cv2
+        except ImportError as exc:
+            raise IdentityError("OpenCV is required for local face processing.") from exc
+        return cv2, cv2.FaceDetectorYN.create(str(self.detector_path), "", (320, 320)), cv2.FaceRecognizerSF.create(str(self.recognizer_path), "")
+
+    @staticmethod
+    def decode(image_b64):
+        try:
+            import cv2
+            import numpy as np
+            raw = base64.b64decode(image_b64, validate=True)
+            image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
+        except Exception as exc:
+            raise IdentityError("Image must be a valid base64-encoded JPEG or PNG.") from exc
+        if image is None or image.size == 0:
+            raise IdentityError("Image could not be decoded.")
+        return image
+
+    def observe(self, image_b64):
+        image = self.decode(image_b64)
+        cv2, detector, recognizer = self._models()
+        h, w = image.shape[:2]
+        if min(h, w) < 112:
+            raise IdentityError("Face image is too small; use at least 112 pixels on each side.")
+        detector.setInputSize((w, h))
+        _, faces = detector.detect(image)
+        count = 0 if faces is None else len(faces)
+        if count != 1:
+            raise IdentityError("Exactly one face must be visible for enrollment or authentication.")
+        face = faces[0]
+        brightness = float(image.mean())
+        sharpness = float(cv2.Laplacian(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
+        if brightness < 35 or brightness > 220:
+            raise IdentityError("Lighting is unsuitable; use even, moderate lighting.")
+        if sharpness < 35:
+            raise IdentityError("Image is too blurred; keep the camera steady and refocus.")
+        aligned = recognizer.alignCrop(image, face)
+        feature = recognizer.feature(aligned).flatten().astype(float).tolist()
+        return Observation(feature, {"faces": count, "brightness": round(brightness, 1), "sharpness": round(sharpness, 1)})
+
+    def similarity(self, reference, probe):
+        import numpy as np
+        a, b = np.asarray(reference, dtype=np.float32), np.asarray(probe, dtype=np.float32)
+        if a.shape != b.shape or a.size == 0:
+            raise IdentityError("Stored enrollment is invalid.")
+        return float((a @ b) / max(float(np.linalg.norm(a) * np.linalg.norm(b)), 1e-12))

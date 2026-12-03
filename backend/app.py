@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cameras import CameraHub
 from .evidence import Evidence
+from .identity import IdentityError, OpenCVIdentity
 from .store import Conflict, Store
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
@@ -23,7 +24,17 @@ class Pedal(BaseModel):
     pressed: StrictBool
 
 
-def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
+class CandidateEnrollment(BaseModel):
+    display_name: str
+    consent: StrictBool
+    image_base64: str
+
+
+class CandidateProbe(BaseModel):
+    image_base64: str
+
+
+def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, identity_engine=None):
     folder = Path(root or os.environ.get("DRIVE_SENTINEL_DATA", ".runtime"))
     listeners = set()
 
@@ -38,6 +49,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
             app.state.cameras = cameras
             evidence = Evidence(app.state.store, calibration=calibration)
             app.state.evidence = evidence
+            app.state.identity_engine = identity_engine or OpenCVIdentity()
             cameras.start(evidence.record)
 
             async def flush_loop():
@@ -85,6 +97,45 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
     @app.get("/api/state")
     async def state():
         return snapshot()
+
+    @app.get("/api/candidates")
+    async def candidates():
+        return {"candidates": app.state.store.candidates()}
+
+    @app.post("/api/candidates")
+    async def register_candidate(body: CandidateEnrollment):
+        try:
+            observation = app.state.identity_engine.observe(body.image_base64)
+            candidate = app.state.store.register_candidate(body.display_name, body.consent, observation)
+            changed()
+            return {"candidate": candidate, "quality": observation.quality}
+        except (IdentityError, Conflict) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/candidates/{candidate_id}/authenticate")
+    async def authenticate_candidate(candidate_id: str, body: CandidateProbe):
+        try:
+            observation = app.state.identity_engine.observe(body.image_base64)
+            vectors = app.state.store.enrollment_vectors(candidate_id)
+            if not vectors:
+                raise Conflict("Candidate has no enrollment samples.")
+            score = max(app.state.identity_engine.similarity(vector, observation.embedding) for vector in vectors)
+            result = app.state.store.authenticate(candidate_id, observation, score, app.state.identity_engine.threshold)
+            changed()
+            return result
+        except KeyError as exc:
+            raise HTTPException(404, "Candidate not found.") from exc
+        except (IdentityError, Conflict) as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/candidates/{candidate_id}")
+    async def delete_candidate(candidate_id: str):
+        try:
+            app.state.store.delete_candidate(candidate_id)
+            changed()
+            return {"deleted": True}
+        except KeyError as exc:
+            raise HTTPException(404, "Candidate not found.") from exc
 
     @app.get("/api/cameras/{camera}/frame")
     async def live_frame(camera: Literal["driver","cabin"]):

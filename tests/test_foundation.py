@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.identity import Observation
 from backend.store import Store, canonical, digest
 
 
@@ -27,6 +28,21 @@ class FoundationTests(unittest.TestCase):
         store.transition("resume")
         n[0] += 1000000
         self.assertEqual(store.transition("end")["session"]["elapsed_ms"], 1235)
+
+    def test_candidate_registration_authentication_and_deletion(self):
+        class Identity:
+            threshold = .8
+            def observe(self, value):
+                return Observation([1.0, 0.0] if value == "enroll" else [0.9, 0.1], {"faces": 1, "sharpness": 100})
+            def similarity(self, a, b):
+                return sum(x*y for x, y in zip(a, b))
+        with TestClient(create_app(self.temp.name, serve_ui=False, identity_engine=Identity())) as client:
+            self.assertEqual(client.post("/api/candidates", json={"display_name":"Asha", "consent":False, "image_base64":"enroll"}).status_code, 422)
+            created = client.post("/api/candidates", json={"display_name":"Asha", "consent":True, "image_base64":"enroll"}).json()["candidate"]
+            result = client.post(f"/api/candidates/{created['id']}/authenticate", json={"image_base64":"probe"}).json()
+            self.assertEqual(result["result"], "authenticated")
+            self.assertEqual(client.delete(f"/api/candidates/{created['id']}").status_code, 200)
+            self.assertEqual(client.get("/api/candidates").json()["candidates"], [])
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

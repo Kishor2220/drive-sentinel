@@ -63,6 +63,19 @@ class Store:
           jpeg BLOB NOT NULL, PRIMARY KEY (session_id,pedal_seq,camera),
           FOREIGN KEY (session_id,pedal_seq) REFERENCES events(session_id,seq)
         );
+        CREATE TABLE IF NOT EXISTS candidates (
+          id TEXT PRIMARY KEY, display_name TEXT NOT NULL, consented_at TEXT NOT NULL,
+          created_at TEXT NOT NULL, deleted_at TEXT
+        );
+        CREATE TABLE IF NOT EXISTS face_embeddings (
+          candidate_id TEXT NOT NULL REFERENCES candidates(id), ordinal INTEGER NOT NULL,
+          vector TEXT NOT NULL, quality TEXT NOT NULL, created_at TEXT NOT NULL,
+          PRIMARY KEY(candidate_id, ordinal)
+        );
+        CREATE TABLE IF NOT EXISTS authentication_events (
+          id TEXT PRIMARY KEY, candidate_id TEXT REFERENCES candidates(id), at TEXT NOT NULL,
+          result TEXT NOT NULL, similarity REAL, detail TEXT NOT NULL
+        );
         """)
         self.anchor = None
         self.pedals = dict(brake=False, clutch=False)
@@ -79,6 +92,43 @@ class Store:
 
     def current(self):
         return self.db.execute("SELECT * FROM sessions ORDER BY rowid DESC LIMIT 1").fetchone()
+
+    def candidates(self):
+        rows = self.db.execute("SELECT id,display_name,consented_at,created_at FROM candidates WHERE deleted_at IS NULL ORDER BY created_at DESC").fetchall()
+        return [{**dict(row), "enrollment_samples": self.db.execute("SELECT count(*) FROM face_embeddings WHERE candidate_id=?", (row["id"],)).fetchone()[0]} for row in rows]
+
+    def register_candidate(self, display_name, consent, observation):
+        if not isinstance(display_name, str) or not (1 <= len(display_name.strip()) <= 120):
+            raise Conflict("Candidate name must contain 1 to 120 characters.")
+        if consent is not True:
+            raise Conflict("Explicit local biometric-processing consent is required.")
+        if not isinstance(observation.embedding, list) or not observation.embedding:
+            raise Conflict("A usable facial enrollment sample is required.")
+        candidate_id, now = str(uuid4()), utc()
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO candidates VALUES(?,?,?,?,NULL)", (candidate_id, display_name.strip(), now, now))
+            self.db.execute("INSERT INTO face_embeddings VALUES(?,?,?,?,?)", (candidate_id, 1, canonical(observation.embedding).decode(), canonical(observation.quality).decode(), now))
+        return next(item for item in self.candidates() if item["id"] == candidate_id)
+
+    def authenticate(self, candidate_id, observation, similarity, threshold):
+        candidate = self.db.execute("SELECT id,display_name FROM candidates WHERE id=? AND deleted_at IS NULL", (candidate_id,)).fetchone()
+        if not candidate:
+            raise KeyError(candidate_id)
+        result = "authenticated" if similarity >= threshold else "not_matched"
+        event = {"quality": observation.quality, "threshold": threshold}
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO authentication_events VALUES(?,?,?,?,?,?)", (str(uuid4()), candidate_id, utc(), result, similarity, canonical(event).decode()))
+        return {"candidate": dict(candidate), "result": result, "similarity": round(similarity, 4), "threshold": threshold, "advisory": "Examiner review required; this result never automatically fails a candidate."}
+
+    def enrollment_vectors(self, candidate_id):
+        return [json.loads(row[0]) for row in self.db.execute("SELECT vector FROM face_embeddings WHERE candidate_id=? ORDER BY ordinal", (candidate_id,))]
+
+    def delete_candidate(self, candidate_id):
+        with self.lock, self.db:
+            result = self.db.execute("UPDATE candidates SET deleted_at=? WHERE id=? AND deleted_at IS NULL", (utc(), candidate_id))
+            self.db.execute("DELETE FROM face_embeddings WHERE candidate_id=?", (candidate_id,))
+        if not result.rowcount:
+            raise KeyError(candidate_id)
 
     def elapsed(self, row, now=None):
         if row["status"] == "running" and self.anchor is not None:
