@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.identity import Observation, VerificationTracker
+from backend.identity import ContinuousIdentity, Observation, VerificationTracker
 from backend.store import Store, canonical, digest
 from tools.fetch_models import fetch
 
@@ -73,6 +73,21 @@ class FoundationTests(unittest.TestCase):
         self.assertFalse(tracker.record("matched")["confirmed"])
         self.assertFalse(tracker.record("matched")["confirmed"])
         self.assertTrue(tracker.record("matched")["confirmed"])
+
+    def test_continuous_identity_is_local_and_advisory(self):
+        class Engine:
+            threshold = .8
+            def observe(self, image): return Observation([1.0], {"faces":1})
+            def similarity(self, a, b): return 1.0
+        store = Store(self.temp.name)
+        self.addCleanup(store.db.close)
+        candidate = store.register_candidate("Asha", True, Observation([1.0], {}))
+        monitor = ContinuousIdentity(store, Engine(), interval_s=0, confirmations=1)
+        monitor.select(candidate["id"])
+        frame = type("Frame", (), {"camera":"driver", "jpeg":b"synthetic"})()
+        status = monitor.observe_frame(frame)
+        self.assertEqual(status["state"], "matched")
+        self.assertTrue(status["advisory"])
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

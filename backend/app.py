@@ -13,7 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cameras import CameraHub
 from .evidence import Evidence
-from .identity import IdentityError, OpenCVIdentity
+from .identity import ContinuousIdentity, IdentityError, OpenCVIdentity
 from .store import Conflict, Store
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
@@ -50,7 +50,11 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             evidence = Evidence(app.state.store, calibration=calibration)
             app.state.evidence = evidence
             app.state.identity_engine = identity_engine or OpenCVIdentity()
-            cameras.start(evidence.record)
+            app.state.identity_monitor = ContinuousIdentity(app.state.store, app.state.identity_engine)
+            def on_frame(frame):
+                evidence.record(frame)
+                app.state.identity_monitor.observe_frame(frame)
+            cameras.start(on_frame)
 
             async def flush_loop():
                 while True:
@@ -92,6 +96,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     def snapshot(base=None):
         state = base if base is not None else app.state.store.state()
         state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
+        state["identity"] = app.state.identity_monitor.status
         return state
 
     @app.get("/api/state")
@@ -101,6 +106,15 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     @app.get("/api/candidates")
     async def candidates():
         return {"candidates": app.state.store.candidates()}
+
+    @app.post("/api/identity/select/{candidate_id}")
+    async def select_identity_candidate(candidate_id: str):
+        try:
+            app.state.identity_monitor.select(candidate_id)
+            changed()
+            return app.state.identity_monitor.status
+        except KeyError as exc:
+            raise HTTPException(404, "Candidate not found or has no enrollment.") from exc
 
     @app.post("/api/candidates")
     async def register_candidate(body: CandidateEnrollment):

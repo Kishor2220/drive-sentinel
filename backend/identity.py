@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -100,3 +101,32 @@ class VerificationTracker:
             self._last, self._count = state, 1
         return {"state": state, "confirmed": self._count >= self.confirmations,
                 "consecutive": self._count, "required": self.confirmations}
+
+
+class ContinuousIdentity:
+    """Bounded-rate local driver checks; all outcomes remain advisory."""
+    def __init__(self, store, engine, interval_s=3, confirmations=3):
+        self.store, self.engine = store, engine
+        self.interval_s, self.tracker = float(interval_s), VerificationTracker(confirmations)
+        self.candidate_id = None
+        self.last_at = 0.0
+        self.status = {"state":"not_configured", "advisory":True}
+
+    def select(self, candidate_id):
+        if not self.store.enrollment_vectors(candidate_id):
+            raise KeyError(candidate_id)
+        self.candidate_id, self.last_at = candidate_id, 0.0
+        self.status = {"state":"waiting_for_driver_frame", "candidate_id":candidate_id, "advisory":True}
+
+    def observe_frame(self, frame):
+        if frame.camera != "driver" or not self.candidate_id or time.monotonic() - self.last_at < self.interval_s:
+            return None
+        self.last_at = time.monotonic()
+        try:
+            probe = self.engine.observe(base64.b64encode(frame.jpeg).decode())
+            score = max(self.engine.similarity(vector, probe.embedding) for vector in self.store.enrollment_vectors(self.candidate_id))
+            state = "matched" if score >= self.engine.threshold else "mismatch"
+            self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "advisory":True}
+        except IdentityError as exc:
+            self.status = self.tracker.record("uncertain") | {"candidate_id":self.candidate_id, "detail":str(exc), "advisory":True}
+        return self.status
