@@ -50,10 +50,11 @@ class FoundationTests(unittest.TestCase):
 
     def test_model_manifest_is_pinned_and_checksum_verified(self):
         manifest = json.loads((Path(__file__).parents[1] / "models" / "manifest.json").read_text())
-        self.assertEqual({item["name"] for item in manifest["models"]}, {"face_detection_yunet", "face_recognition_sface"})
+        names = {item["name"] for item in manifest["models"]}
+        self.assertTrue({"face_detection_yunet", "face_recognition_sface", "face_landmarker", "hand_landmarker"} <= names)
         for item in manifest["models"]:
             self.assertEqual(len(item["sha256"]), 64)
-            self.assertTrue(item["url"].startswith("https://huggingface.co/opencv/"))
+            self.assertTrue(item["url"].startswith(("https://huggingface.co/opencv/", "https://storage.googleapis.com/mediapipe-models/")))
 
     def test_model_fetch_promotes_only_verified_complete_file(self):
         root = Path(self.temp.name)
