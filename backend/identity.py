@@ -29,8 +29,8 @@ class OpenCVIdentity:
 
     def __init__(self, detector_path=None, recognizer_path=None, threshold=.363):
         cache = default_cache()
-        self.detector_path = Path(detector_path or os.environ.get("DRIVE_SENTINEL_YUNET") or cache / "face_detection_yunet-2023mar")
-        self.recognizer_path = Path(recognizer_path or os.environ.get("DRIVE_SENTINEL_SFACE") or cache / "face_recognition_sface-2021dec")
+        self.detector_path = Path(detector_path or os.environ.get("DRIVE_SENTINEL_YUNET") or cache / "face_detection_yunet-2023mar.onnx")
+        self.recognizer_path = Path(recognizer_path or os.environ.get("DRIVE_SENTINEL_SFACE") or cache / "face_recognition_sface-2021dec.onnx")
         self.threshold = float(os.environ.get("DRIVE_SENTINEL_FACE_THRESHOLD", threshold))
         if not 0 < self.threshold < 1:
             raise IdentityError("Face threshold must be between zero and one.")

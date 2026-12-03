@@ -38,7 +38,7 @@ def fetch(manifest: Path, cache: Path, retries: int = 3) -> list[Path]:
         expected = item["sha256"].lower()
         if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
             raise ValueError(f"invalid SHA-256 for {item['name']}")
-        target = cache / f"{item['name']}-{item['version']}"
+        target = cache / item.get("filename", f"{item['name']}-{item['version']}")
         if target.is_file() and sha256_file(target) == expected:
             ready.append(target)
             continue
