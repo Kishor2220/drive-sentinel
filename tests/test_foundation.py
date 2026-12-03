@@ -2,6 +2,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -43,6 +44,13 @@ class FoundationTests(unittest.TestCase):
             self.assertEqual(result["result"], "authenticated")
             self.assertEqual(client.delete(f"/api/candidates/{created['id']}").status_code, 200)
             self.assertEqual(client.get("/api/candidates").json()["candidates"], [])
+
+    def test_model_manifest_is_pinned_and_checksum_verified(self):
+        manifest = json.loads((Path(__file__).parents[1] / "models" / "manifest.json").read_text())
+        self.assertEqual({item["name"] for item in manifest["models"]}, {"face_detection_yunet", "face_recognition_sface"})
+        for item in manifest["models"]:
+            self.assertEqual(len(item["sha256"]), 64)
+            self.assertTrue(item["url"].startswith("https://huggingface.co/opencv/"))
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

@@ -10,6 +10,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from tools.fetch_models import default_cache
+
 
 class IdentityError(ValueError):
     pass
@@ -25,8 +27,9 @@ class OpenCVIdentity:
     """CPU inference adapter around OpenCV's official YuNet and SFace APIs."""
 
     def __init__(self, detector_path=None, recognizer_path=None, threshold=.363):
-        self.detector_path = Path(detector_path or os.environ.get("DRIVE_SENTINEL_YUNET", ""))
-        self.recognizer_path = Path(recognizer_path or os.environ.get("DRIVE_SENTINEL_SFACE", ""))
+        cache = default_cache()
+        self.detector_path = Path(detector_path or os.environ.get("DRIVE_SENTINEL_YUNET") or cache / "face_detection_yunet-2023mar")
+        self.recognizer_path = Path(recognizer_path or os.environ.get("DRIVE_SENTINEL_SFACE") or cache / "face_recognition_sface-2021dec")
         self.threshold = float(os.environ.get("DRIVE_SENTINEL_FACE_THRESHOLD", threshold))
         if not 0 < self.threshold < 1:
             raise IdentityError("Face threshold must be between zero and one.")
