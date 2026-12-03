@@ -47,6 +47,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
                         changed()
 
             task = asyncio.create_task(flush_loop())
+            app.state.flush_task = task
             yield
         finally:
             if task:
@@ -58,6 +59,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
             app.state.store.db.close()
 
     app = FastAPI(title="Drive Sentinel", version="0.2.0", lifespan=lifespan)
+    app.state.websocket_listeners = listeners
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
 
     @app.middleware("http")
@@ -152,7 +154,15 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
                 try:
                     done, _ = await asyncio.wait({reader,update}, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
                     if reader in done:
-                        if reader.result()["type"] == "websocket.disconnect":
+                        # TestClient and ASGI servers are allowed to cancel a pending
+                        # receive as part of closing a WebSocket scope.  That is a
+                        # normal client disconnect for this reader task, not a
+                        # cancellation of this handler or of application shutdown.
+                        try:
+                            message = reader.result()
+                        except asyncio.CancelledError:
+                            return
+                        if message["type"] == "websocket.disconnect":
                             return
                         reader = asyncio.create_task(socket.receive())
                 finally:

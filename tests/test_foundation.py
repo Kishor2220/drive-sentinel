@@ -52,13 +52,16 @@ class FoundationTests(unittest.TestCase):
             self.assertTrue(again.get("/api/integrity/"+current["id"]).json()["valid"])
 
     def test_websocket_pushes_shared_session_and_simulated_pedal(self):
-        with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
+        app = create_app(self.temp.name, serve_ui=False)
+        with TestClient(app) as client:
             with client.websocket_connect("/ws") as ws:
                 self.assertIsNone(ws.receive_json()["session"])
                 client.post("/api/session/start")
                 self.assertEqual(ws.receive_json()["session"]["status"],"running")
                 client.post("/api/pedal",json={"pedal":"clutch","pressed":True})
                 self.assertTrue(ws.receive_json()["pedals"]["clutch"])
+            self.assertFalse(app.state.websocket_listeners)
+        self.assertTrue(app.state.flush_task.done())
 
     def test_reports_altered_or_deleted_events(self):
         store = Store(self.temp.name)
