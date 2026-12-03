@@ -7,16 +7,17 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] M1/M2 session ledger, dual-camera evidence, integrity reports, WebSocket lifecycle.
 - [x] M3 local candidate enrollment/authentication API and dashboard controls.
 - [x] Verified YuNet/SFace model manifest, checksum validation, retrying local cache downloader.
+- [x] MediaPipe Face/Hand task model manifest and lazy CPU task adapter.
+- [x] M4 bounded continuous identity, advisory liveness challenge workflow, and session-scoped identity audit.
+- [x] M5 advisory cabin hand-zone detection with consecutive-frame confirmation and explicit uncertain ownership.
+- [x] M6 debounced simulated pedal adapter integrated with evidence association.
 
 ## Active
 
-- [ ] M4 continuous driver identity: selected candidate, bounded frame sampling, smoothing, persisted advisory events and dashboard status. End-to-end camera-hub regression remains.
+- [ ] M4/M5 end-to-end real-camera regressions (physical validation pending; synthetic coverage remains to expand).
 
 ## Queued
 
-- [ ] M4 basic liveness challenge-response with documented limitations.
-- [ ] M5 CPU cabin hand detection, calibrated zones, advisory intrusion events and review flow.
-- [ ] M6 pedal adapter interface, press/release debounce and intervention correlation.
 - [ ] M7 bounded central event processing and expanded evidence metadata.
 - [ ] M8 optional PostgreSQL synchronization/migrations and idempotent replay.
 - [ ] M9 expanded integrity/audit verification.
