@@ -120,6 +120,7 @@ class FoundationTests(unittest.TestCase):
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
             self.assertIsNone(client.get("/api/state").json()["session"])
+            self.assertEqual(client.get("/api/state").json()["intervention"]["state"], "not_configured")
             self.assertIn(client.post("/api/liveness/challenge").json()["challenge"], {"blink", "turn_head"})
             self.assertEqual(client.post("/api/session/end").status_code, 409)
             self.assertEqual(client.post("/api/session/start", headers={"origin":"https://example.com"}).status_code, 403)

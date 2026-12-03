@@ -120,6 +120,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
         state["identity"] = app.state.identity_monitor.status
         state["liveness"] = app.state.liveness_status
         state["intervention"] = app.state.intervention_status
+        state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
         return state
 
     @app.get("/api/state")
