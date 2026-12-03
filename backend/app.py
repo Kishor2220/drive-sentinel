@@ -1,0 +1,174 @@
+import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
+from datetime import datetime
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, StrictBool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .cameras import CameraHub
+from .evidence import Evidence
+from .store import Conflict, Store
+
+LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
+
+
+class Pedal(BaseModel):
+    pedal: Literal["brake", "clutch"]
+    pressed: StrictBool
+
+
+def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
+    folder = Path(root or os.environ.get("DRIVE_SENTINEL_DATA", ".runtime"))
+    listeners = set()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.store = Store(folder)
+        cameras = None
+        task = None
+        try:
+            cameras = camera_hub if camera_hub is not None else (
+                CameraHub.from_env() if serve_ui else CameraHub(None,None))
+            app.state.cameras = cameras
+            evidence = Evidence(app.state.store, calibration=calibration)
+            app.state.evidence = evidence
+            cameras.start(evidence.record)
+
+            async def flush_loop():
+                while True:
+                    await asyncio.sleep(.10)
+                    if evidence.flush():
+                        changed()
+
+            task = asyncio.create_task(flush_loop())
+            yield
+        finally:
+            if task:
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+            if cameras:
+                await asyncio.to_thread(cameras.stop)
+            app.state.store.db.close()
+
+    app = FastAPI(title="Drive Sentinel", version="0.2.0", lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+
+    @app.middleware("http")
+    async def local_mutations(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if request.method in {"POST","PUT","DELETE","PATCH"} and origin and origin not in LOCAL_ORIGINS:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail":"Local console origin required."}, status_code=403)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def changed():
+        for listener in listeners:
+            listener.set()
+
+    def snapshot(base=None):
+        state = base if base is not None else app.state.store.state()
+        state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
+        return state
+
+    @app.get("/api/state")
+    async def state():
+        return snapshot()
+
+    @app.get("/api/cameras/{camera}/frame")
+    async def live_frame(camera: Literal["driver","cabin"]):
+        frame = app.state.cameras.get_latest(camera)
+        if frame is None:
+            raise HTTPException(503, "No recent camera frame.")
+        return Response(frame.jpeg, media_type="image/jpeg", headers={
+            "X-Frame-Seq":str(frame.seq),
+            "X-Receipt-Unix-Ms":str(round(datetime.fromisoformat(frame.received_at).timestamp()*1000)),
+            "Cross-Origin-Resource-Policy":"same-origin",
+            "X-Content-Type-Options":"nosniff",
+        })
+
+    @app.get("/api/evidence/{session_id}/{seq}/{camera}")
+    async def evidence_image(session_id: str, seq: int, camera: Literal["driver","cabin"]):
+        jpeg = app.state.store.evidence_image(session_id,seq,camera)
+        if jpeg is None:
+            raise HTTPException(404, "No verified camera evidence for this event.")
+        return Response(jpeg, media_type="image/jpeg", headers={
+            "Cross-Origin-Resource-Policy":"same-origin", "X-Content-Type-Options":"nosniff",
+        })
+
+    @app.post("/api/session/{action}")
+    async def transition(action: Literal["start","pause","resume","end"]):
+        try:
+            current = app.state.evidence.action(action)
+            changed()
+            return snapshot(current)
+        except Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.post("/api/pedal")
+    async def pedal(body: Pedal):
+        try:
+            current = app.state.evidence.pedal(body.pedal, body.pressed)
+            changed()
+            return snapshot(current)
+        except Conflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @app.get("/api/report/{session_id}")
+    async def report(session_id: str):
+        try:
+            return app.state.store.report(session_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Session not found.") from exc
+
+    @app.get("/api/integrity/{session_id}")
+    async def integrity(session_id: str):
+        return (await report(session_id))["integrity"]
+
+    @app.websocket("/ws")
+    async def ws(socket: WebSocket):
+        origin = socket.headers.get("origin")
+        if origin and origin not in LOCAL_ORIGINS:
+            await socket.close(code=1008)
+            return
+        await socket.accept()
+        dirty = asyncio.Event()
+        listeners.add(dirty)
+        reader = asyncio.create_task(socket.receive())
+        try:
+            while True:
+                dirty.clear()
+                await socket.send_json(snapshot())
+                update = asyncio.create_task(dirty.wait())
+                try:
+                    done, _ = await asyncio.wait({reader,update}, timeout=0.5, return_when=asyncio.FIRST_COMPLETED)
+                    if reader in done:
+                        if reader.result()["type"] == "websocket.disconnect":
+                            return
+                        reader = asyncio.create_task(socket.receive())
+                finally:
+                    update.cancel()
+                    await asyncio.gather(update, return_exceptions=True)
+        except (WebSocketDisconnect, OSError):
+            pass
+        finally:
+            listeners.discard(dirty)
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+
+    dist = Path(__file__).resolve().parents[1] / "ui" / "dist"
+    if serve_ui and (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="dashboard")
+    return app
+
+
+app = create_app()

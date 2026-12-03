@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "models": [],
+  "note": "Milestone 2 intentionally has no downloaded AI model. Add only an official URL, exact version, SPDX license identifier and SHA-256 before a future approved model is used."
+}

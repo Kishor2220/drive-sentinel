@@ -1,0 +1,48 @@
+# Drive Sentinel
+
+A local examiner dashboard for **stationary mock driving tests**. Milestone 2 adds two OpenCV camera feeds and camera evidence for simulated pedal actions. There is no paid service, cloud deployment, or purchase required.
+
+## Run on Windows
+
+1. Extract the ZIP. Open the **`drive-sentinel` folder inside the extracted folder** in VS Code and open a PowerShell terminal.
+2. Run `Test-Path .\requirements.txt`. It must say **True**. If it says **False** and you see a `drive-sentinel` subfolder, run `Set-Location .\drive-sentinel` and check again.
+3. Follow [Windows camera setup](docs/WINDOWS_M2.md) to install dependencies, choose USB or private Wi-Fi for the Android phone, and open **http://127.0.0.1:8000**. The ZIP contains the built dashboard, so you don't need Node.js to run it.
+
+## What this milestone adds
+
+- Independent camera acquisition for the laptop webcam and an Android camera supplied as a USB webcam or private Wi-Fi MJPEG stream. Both display in the same dashboard. A missing feed shows its status, not a substitute image.
+- The server records when OpenCV receives each frame, using the same host clock as the pedal events. The camera sensor's original frame time and physical uncertainty are **unknown unless supported by actual measurement**. The displayed backend-receipt-to-browser-decode metric is not physical sensor latency.
+- During a running session, press Brake or Clutch and select the resulting timeline event to inspect available camera frames. Receipt-time evidence is approximate, not proof of simultaneous capture. Check the historical report after ending the session.
+- Streams and evidence are local. The prototype does not perform identity or hand recognition and does not issue pass/fail decisions.
+
+## Milestone 1 still works
+
+Start, pause, resume, and end sessions. The elapsed clock freezes during pause. Brake and clutch remain **simulated**. Session events persist in SQLite and broadcast over WebSocket. An end-of-session Ed25519 checkpoint signs the SHA-256 chain head. Examiner reports are for review.
+
+**Button → FastAPI → SQLite → WebSocket → dashboard.** The server clocks and saves the action before updating the browser. **Camera → OpenCV → local dashboard** is a separate path; the evidence link compares timestamps when a pedal event occurs.
+
+## Project map
+
+| Path | Responsibility |
+|---|---|
+| `backend/app.py` | FastAPI routes and WebSocket snapshots |
+| `backend/store.py` | Session clock, SQLite, reports and log integrity |
+| `backend/cameras.py` | OpenCV camera acquisition and health |
+| `backend/evidence.py` | Frame time normalization and signed pedal evidence |
+| `backend/sync.py` | Milestone 1 timestamp replay helper |
+| `tools/measure_camera_latency.py` | Optional local screen-cue timing tool |
+| `ui/` | React, Tailwind and Vite dashboard |
+| `tests/` | Automated API, camera integration and audit tests |
+| `docs/` | Windows setup, architecture, roadmap and verification |
+
+Run automated tests from this folder with `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. If you edit the frontend, install Node.js 22 or later, then run `npm --prefix ui ci` and `npm --prefix ui run build`. Restart the Python server after rebuilding. From a bare Git checkout, build the frontend before starting it.
+
+## Data handling
+
+Use a stationary mock setup and obtain everyone's consent before starting the server, which can start capture before a session begins. Local runtime files are under `.runtime/` by default and ignored by Git. Keep ledgers, signing keys, and retained camera evidence out of Git, cloud sync, and shared folders. The application is **tamper-evident, not tamper-proof**. Control of the signing key or deletion of the entire database is outside its local integrity guarantee.
+
+See [Milestone 2 architecture](docs/ARCHITECTURE_M2.md), [Milestone 1 architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
+
+## Start a private GitHub repository (optional)
+
+From the project directory: `git init -b main`, `git add .`, then `git commit -m "Build Drive Sentinel camera integration"`. Inspect staged files first. Create an empty **private** repository in GitHub and use its displayed push instructions. No participant data or runtime files belong in Git.

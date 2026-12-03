@@ -1,0 +1,157 @@
+import React, {useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import {elapsed, localTime, mediaPath, point, request} from './api.js';
+import {useLive} from './useLive.js';
+import {Camera, EvidenceFrames} from './Camera.jsx';
+import {eventEvidence} from './camera.js';
+import './index.css';
+
+const label = (s = '') => String(s).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+const idText = (id = '') => String(id).slice(0, 12);
+const color = (tone) => ({
+  good: 'border-emerald-800 bg-emerald-950/50 text-emerald-200',
+  warn: 'border-amber-800 bg-amber-950/50 text-amber-200',
+  bad: 'border-red-800 bg-red-950/50 text-red-200',
+  neutral: 'border-slate-700 bg-slate-900 text-slate-300'
+})[tone || 'neutral'];
+function Badge({tone, children}) { return <span className={'pill '+color(tone)}>{children}</span>; }
+function Integrity({value}) {
+  if (!value) return null;
+  return <div className="mt-3 flex flex-wrap items-center gap-2">
+    <Badge tone={value.valid ? 'good' : 'bad'}>{value.valid ? 'Integrity valid' : 'Integrity check failed'}</Badge>
+    <span className="text-xs text-slate-400">{value.events_checked ?? 0} events checked · Signature {value.signature_valid === true ? 'verified' : value.signature_valid === false ? 'not verified' : 'not available'}</span>
+  </div>;
+}
+function Timeline({events = [], clockAt}) {
+  const [selected, setSelected] = useState(null);
+  const active = selected === null ? null : events[selected];
+  const evidence = eventEvidence(active);
+  const previousEvidence = mediaPath(active?.payload?.evidence_url) || mediaPath(active?.evidence_url);
+  return <section className="panel min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-semibold">Event timeline</h2>
+      <span className="text-xs text-slate-400">{events.length} event{events.length === 1 ? '' : 's'}</span>
+    </div>
+    {clockAt && <p className="mt-1 text-xs text-slate-400">Master clock: {localTime(clockAt)}</p>}
+    {events.length ? <ol className="mt-3 max-h-72 divide-y divide-slate-800 overflow-auto">
+      {[...events].reverse().map((e, reverseIndex) => {
+        const index = events.length - 1 - reverseIndex;
+        const sim = e.payload?.simulated === true || /pedal|simulat/i.test(e.kind);
+        const attention = /intrusion|mismatch|warning/i.test(e.kind);
+        return <li key={(e.hash || index) + ":" + index}><button type="button" aria-pressed={selected === index} onClick={() => setSelected(index)} className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded px-2 py-3 text-left hover:bg-slate-800">
+          <span className="text-sm">{label(e.kind)}{typeof e.payload?.pedal === 'string' ? ` · ${label(e.payload.pedal)}` : ''}{typeof e.payload?.pressed === 'boolean' ? ` · ${e.payload.pressed ? 'pressed' : 'released'}` : ''}</span>
+          <span className="flex items-center gap-2"><span className="font-mono text-xs text-cyan-200">{point(e.elapsed_ms)}</span>{sim && <Badge tone="warn">Simulated</Badge>}{attention && <Badge tone="warn">Review</Badge>}</span>
+        </button></li>;
+      })}
+    </ol> : <p className="mt-4 text-sm text-slate-400">Start a session to record events.</p>}
+    <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-sm" aria-label="Evidence viewer">
+      <h3 className="font-semibold">Evidence viewer</h3>
+      {!active ? <p className="mt-1 text-slate-400">Select a timeline event to inspect its record.</p> : <>
+        <p className="mt-1 text-slate-300">Event #{Number.isInteger(active.seq) ? active.seq : "?"} · {localTime(active.at)}</p>
+        {active.hash && <p className="mt-1 break-all font-mono text-xs text-slate-400">SHA-256: {active.hash}</p>}
+        {evidence.length ? <EvidenceFrames items={evidence} seq={active.seq}/> : previousEvidence ? <img className="mt-3 max-h-56 rounded-lg" src={previousEvidence} alt={'Evidence for event '+active.seq}/> : <p className="mt-2 text-slate-400">No camera evidence linked to this event.</p>}
+      </>}
+    </div>
+  </section>;
+}
+function App() {
+  const {state, connection, accept} = useLive();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [report, setReport] = useState(null);
+  const [integrity, setIntegrity] = useState(null);
+  const session = state?.session;
+  const running = session?.status === 'running';
+  const paused = session?.status === 'paused';
+  const live = connection === 'Live';
+  const controlsOff = !live || busy;
+  const readOnly = !live || busy;
+  async function run(fn) {
+    setError(''); setBusy(true);
+    try { await fn(); } catch (err) { setError(err.message); } finally { setBusy(false); }
+  }
+  const action = verb => run(async () => {
+    accept(await request('/api/session/' + verb, {}));
+    setIntegrity(null);
+    if (verb === 'start') setReport(null);
+  });
+  const pedal = key => run(async () => {
+    accept(await request('/api/pedal', {pedal:key, pressed: !state?.pedals?.[key]}));
+    setIntegrity(null);
+  });
+  const history = id => run(async () => {
+    setReport(await request('/api/report/' + encodeURIComponent(id)));
+  });
+  const verify = id => run(async () => {
+    const value = await request('/api/integrity/' + encodeURIComponent(id));
+    setIntegrity({id, value, lastSeq: state?.events?.at(-1)?.seq});
+  });
+  const shownIntegrity = integrity?.id === session?.id && integrity?.lastSeq === state?.events?.at(-1)?.seq ? integrity?.value : null;
+  return <>
+    <header className="border-b border-slate-800 bg-slate-950">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6">
+        <div className="flex items-center gap-3">
+          <div className="grid h-10 w-10 place-items-center rounded-xl border border-cyan-700 bg-cyan-950 text-sm font-black tracking-tight text-cyan-200" aria-hidden="true">DS</div>
+          <div><h1 className="text-xl font-semibold tracking-tight">Drive Sentinel</h1><p className="text-xs text-slate-400">Examiner console · Stationary prototype</p></div>
+        </div>
+        <Badge tone={live ? 'good' : 'warn'}><span className={'h-2 w-2 rounded-full '+(live ? 'bg-emerald-400' : 'bg-amber-400')} aria-hidden="true"/>{connection}</Badge>
+      </div>
+    </header>
+    <main className="mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
+      {!live && <p role="status" className="rounded-lg border border-amber-800 bg-amber-950/50 p-3 text-sm text-amber-200">Waiting for live updates from the local backend. Any displayed session information may be out of date.</p>}
+      {error && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/50 p-3 text-sm text-red-200">{error}</p>}
+      <section className="panel grid gap-4 lg:grid-cols-[1fr_auto] lg:items-center" aria-label="Session controls">
+        <div><div className="flex flex-wrap items-center gap-2"><p className="eyebrow">Common session clock</p><Badge tone={running ? 'good' : paused ? 'warn' : undefined}>{label(session?.status || 'Ready')}</Badge></div>
+          <p className="mt-1 font-mono text-4xl font-semibold tabular-nums tracking-tight text-cyan-100">{elapsed(session?.elapsed_ms)}</p>
+          <p className="mt-1 text-xs text-slate-400">{session ? 'Session ' + idText(session.id) : 'No session started'}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn primary" disabled={controlsOff || running || paused} onClick={() => action('start')}>Start session</button>
+          <button className="btn" disabled={controlsOff || (!running && !paused)} onClick={() => action(paused ? 'resume' : 'pause')}>{paused ? 'Resume' : 'Pause'}</button>
+          <button className="btn text-rose-200" disabled={controlsOff || (!running && !paused)} onClick={() => action('end')}>End session</button>
+        </div>
+      </section>
+      <section className="grid gap-4 lg:grid-cols-2" aria-label="Camera monitoring">
+        <Camera title="Driver camera" subtitle="Laptop webcam · Identity verification" data={state?.cameras?.driver} live={live}/>
+        <Camera title="Cabin camera" subtitle="Android camera · Instructor hand monitoring" data={state?.cameras?.cabin} live={live}/>
+      </section>
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_2fr]">
+        <div className="space-y-4">
+          <section className="panel">
+            <h2 className="font-semibold">Session signals</h2>
+            <dl className="mt-3 space-y-3 text-sm">
+              <div className="flex flex-wrap justify-between gap-2"><dt>Candidate identity</dt><dd><Badge>{label(state?.identity || 'Not available')}</Badge></dd></div>
+              <div className="flex flex-wrap justify-between gap-2"><dt>Instructor hand alerts</dt><dd><Badge>{state?.cameras?.cabin?.intervention_status ? label(state.cameras.cabin.intervention_status) : 'Not enabled'}</Badge></dd></div>
+            </dl>
+            <div className="mt-4 border-t border-slate-800 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Instructor pedals</h3><Badge tone="warn">Simulated input</Badge></div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {['brake','clutch'].map(key => <button className={'btn '+(state?.pedals?.[key] ? 'border-amber-500 text-amber-200' : '')} key={key} aria-pressed={Boolean(state?.pedals?.[key])} disabled={!running || controlsOff} onClick={() => pedal(key)}>{label(key)}: {state?.pedals?.[key] ? 'Pressed' : 'Released'}</button>)}
+              </div>
+            </div>
+          </section>
+          <section className="panel"><h2 className="font-semibold">Audit log</h2><p className="mt-1 text-sm text-slate-400">Verify the recorded session chain and checkpoint.</p>
+            <button className="btn mt-3" disabled={!session || readOnly} onClick={() => verify(session.id)}>Check integrity</button>
+            <Integrity value={shownIntegrity}/>
+          </section>
+        </div>
+        <Timeline key={session?.id || 'initial'} events={state?.events} clockAt={state?.clock_at}/>
+      </div>
+      <section className="panel">
+        <h2 className="font-semibold">Session history & reports</h2>
+        <p className="mt-1 text-sm text-slate-400">Examiner review only. The prototype does not issue pass or fail decisions.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {state?.history?.length ? state.history.map(item => <button key={item.id} className="btn" disabled={readOnly} onClick={() => history(item.id)}>{idText(item.id)} · {label(item.status)} · {elapsed(item.elapsed_ms)}</button>) :
+            <p className="text-sm text-slate-400">No recorded sessions yet.</p>}
+        </div>
+        {report && <article className="mt-4 rounded-xl border border-slate-800 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Report: {idText(report.session?.id)}</h3><button className="btn" onClick={() => setReport(null)}>Close report</button></div>
+          <p className="mt-1 text-sm text-slate-400">Started: {localTime(report.session?.started_at)} · Duration: {elapsed(report.session?.elapsed_ms)}{Number.isInteger(report.simulated_pedal_presses) ? ` · Simulated pedal presses: ${report.simulated_pedal_presses}` : ""}</p>
+          <Integrity value={report.integrity}/>
+          <div className="mt-3"><Timeline key={report.session?.id} events={report.events}/></div>
+        </article>}
+      </section>
+    </main>
+  </>;
+}
+createRoot(document.getElementById('root')).render(<App/>);

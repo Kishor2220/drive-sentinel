@@ -1,0 +1,21 @@
+# Milestones and acceptance gates
+
+| Scope | Status | Gate before calling it done |
+|---|---|---|
+| M1. Integrated dashboard foundation | Implemented | From the browser: start, simulate both pedals, pause/resume, end, view the report and verify it survives refresh. Automated clock, persistence, WebSocket and tampering tests pass. |
+| M2. Dual cameras and timestamp-linked evidence | Implemented; physical verification pending | Connect webcam and Android through a local adapter, handle drop/reconnect, measure alignment with a shared visual cue, show uncertainty and open the evidence at an event time. |
+| M3. Identity, continuous verification and basic liveness | Pending | Use YuNet for face detection and SFace for one-to-one comparison. With consenting participants, record test outcomes for enrolled driver, wrong driver, camera loss, and simple presentation attempts; store only necessary data. |
+| M4. MediaPipe instructor-zone alerts | Pending | Use a calibrated stationary mock steering zone and log alert evidence. Evaluate reaching into the zone versus normal gestures. No intervention verdict from the model. |
+| M5. PostgreSQL and completed examiner workflow | Pending | Sync to local PostgreSQL after going offline and online. Re-upload without duplicates, restore/report on a historical session and verify the chain and trusted checkpoint. |
+| M6. Integrated Windows + Android demo | Pending | Run the complete rehearsal, publish measured latency and failure cases, verify data deletion, and document a clean Windows install. |
+
+## Next on your equipment
+
+Run [M2 on Windows](WINDOWS_M2.md). Verify the built-in webcam and Android phone separately, then together. Use the optical test on the actual hardware and report the measured values rather than assuming a timing figure. The development environment has no access to your webcam or Android. Budget stays ₹0 additional.
+
+## Synchronized evidence acceptance replay (synthetic)
+
+- Session A: cabin frame at 2,980 ms, simulated brake at 3,000 ms, webcam frame at 3,040 ms. Expected signed offsets: −20 and +40 ms.
+- The cabin frame arrives 190 ms after its capture. It fills the existing event without adding a second brake row.
+- Brake at 6,000 ms with only a nearby frame in Session B: show missing after the window is closed. Receipt-only frames do not get inferred capture times.
+- Feed the frames back in different arrival orders and get the same final matches. This tests the matcher, not physical clock accuracy.

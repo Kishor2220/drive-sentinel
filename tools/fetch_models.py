@@ -1,0 +1,62 @@
+"""Download verified, manifest-listed models once into a local cache.
+
+Milestone 2 has an intentionally empty manifest: it performs no model download.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+from urllib.request import urlopen
+
+
+def default_cache() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DriveSentinel" / "models"
+    return Path(os.environ.get("DRIVE_SENTINEL_MODEL_CACHE", base))
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def fetch(manifest: Path, cache: Path) -> list[Path]:
+    entries = json.loads(manifest.read_text(encoding="utf-8")).get("models", [])
+    if not isinstance(entries, list):
+        raise ValueError("manifest models must be a list")
+    cache.mkdir(parents=True, exist_ok=True)
+    ready = []
+    for item in entries:
+        if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ("name", "url", "version", "license", "sha256")):
+            raise ValueError("each model requires name, url, version, license and sha256")
+        expected = item["sha256"].lower()
+        if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+            raise ValueError(f"invalid SHA-256 for {item['name']}")
+        target = cache / f"{item['name']}-{item['version']}"
+        if target.is_file() and sha256_file(target) == expected:
+            ready.append(target)
+            continue
+        temporary = target.with_suffix(target.suffix + ".part")
+        with urlopen(item["url"], timeout=30) as response, temporary.open("wb") as output:
+            while block := response.read(1024 * 1024):
+                output.write(block)
+        if sha256_file(temporary) != expected:
+            temporary.unlink(missing_ok=True)
+            raise ValueError(f"checksum mismatch for {item['name']}")
+        temporary.replace(target)
+        ready.append(target)
+    return ready
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, default=Path("models/manifest.json"))
+    parser.add_argument("--cache", type=Path, default=default_cache())
+    options = parser.parse_args()
+    for model in fetch(options.manifest, options.cache):
+        print(model)

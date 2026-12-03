@@ -1,0 +1,100 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.store import Store, canonical, digest
+
+
+class FoundationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+
+    def test_clock_pauses_and_resume_is_monotonic(self):
+        n = [1000000]
+        store = Store(self.temp.name, clock=lambda: n[0])
+        self.addCleanup(store.db.close)
+        store.transition("start")
+        n[0] += 1234000000
+        self.assertEqual(store.transition("pause")["session"]["elapsed_ms"], 1234)
+        n[0] += 60000000000
+        self.assertEqual(store.state()["session"]["elapsed_ms"], 1234)
+        store.transition("resume")
+        n[0] += 1000000
+        self.assertEqual(store.transition("end")["session"]["elapsed_ms"], 1235)
+
+    def test_http_lifecycle_integrity_and_history(self):
+        with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
+            self.assertIsNone(client.get("/api/state").json()["session"])
+            self.assertEqual(client.post("/api/session/end").status_code, 409)
+            self.assertEqual(client.post("/api/session/start", headers={"origin":"https://example.com"}).status_code, 403)
+            current = client.post("/api/session/start").json()["session"]
+            self.assertEqual(client.post("/api/session/start").status_code, 409)
+            self.assertEqual(client.post("/api/pedal", json={"pedal":"brake","pressed":"true"}).status_code, 422)
+            event = client.post("/api/pedal", json={"pedal":"brake","pressed":True}).json()["events"][-1]
+            self.assertEqual(event["payload"]["source"], "simulated")
+            paused = client.post("/api/session/pause").json()
+            self.assertFalse(paused["pedals"]["brake"])
+            self.assertEqual(client.post("/api/pedal",json={"pedal":"brake","pressed":True}).status_code, 409)
+            client.post("/api/session/resume")
+            client.post("/api/session/end")
+            report = client.get("/api/report/"+current["id"]).json()
+            self.assertTrue(report["integrity"]["valid"])
+            self.assertTrue(report["integrity"]["signature_valid"])
+            self.assertEqual(report["simulated_pedal_presses"],1)
+            self.assertEqual(client.get("/api/state").json()["history"][0]["id"], current["id"])
+        with TestClient(create_app(self.temp.name, serve_ui=False)) as again:
+            self.assertTrue(again.get("/api/integrity/"+current["id"]).json()["valid"])
+
+    def test_websocket_pushes_shared_session_and_simulated_pedal(self):
+        with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
+            with client.websocket_connect("/ws") as ws:
+                self.assertIsNone(ws.receive_json()["session"])
+                client.post("/api/session/start")
+                self.assertEqual(ws.receive_json()["session"]["status"],"running")
+                client.post("/api/pedal",json={"pedal":"clutch","pressed":True})
+                self.assertTrue(ws.receive_json()["pedals"]["clutch"])
+
+    def test_reports_altered_or_deleted_events(self):
+        store = Store(self.temp.name)
+        self.addCleanup(store.db.close)
+        id = store.transition("start")["session"]["id"]
+        store.pedal("brake",True)
+        store.transition("end")
+        self.assertTrue(store.report(id)["integrity"]["valid"])
+        # Simulate rewriting and rehashing the entire chain; final signature must still fail.
+        prev = "0"*64
+        with store.db:
+            for rec in store.rows(id):
+                body=json.loads(rec["body"])
+                if body["seq"] == 2:
+                    body["payload"]["pedal"]="clutch"
+                body["prev_hash"]=prev
+                prev=digest(body)
+                store.db.execute("UPDATE events SET body=?,hash=? WHERE session_id=? AND seq=?", (canonical(body).decode(),prev,id,rec["seq"]))
+        result=store.report(id)["integrity"]
+        self.assertFalse(result["valid"])
+        self.assertFalse(result["signature_valid"])
+        with store.db:
+            store.db.execute("DELETE FROM events WHERE session_id=? AND seq=2",(id,))
+        self.assertFalse(store.report(id)["integrity"]["valid"])
+
+    def test_crash_recovery_pauses_at_durable_time(self):
+        first = Store(self.temp.name)
+        id = first.transition("start")["session"]["id"]
+        first.pedal("clutch",True)
+        first.db.close()
+        second = Store(self.temp.name)
+        self.addCleanup(second.db.close)
+        self.assertEqual(second.state()["session"]["status"],"paused")
+        self.assertEqual(second.state()["events"][-1]["kind"],"session_recovered")
+        self.assertTrue(second.report(id)["integrity"]["valid"])
+
+
+if __name__ == "__main__":
+    unittest.main()
