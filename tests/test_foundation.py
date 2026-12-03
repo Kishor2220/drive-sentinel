@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from backend.identity import Observation
+from backend.identity import Observation, VerificationTracker
 from backend.store import Store, canonical, digest
 
 
@@ -51,6 +51,13 @@ class FoundationTests(unittest.TestCase):
         for item in manifest["models"]:
             self.assertEqual(len(item["sha256"]), 64)
             self.assertTrue(item["url"].startswith("https://huggingface.co/opencv/"))
+
+    def test_continuous_identity_requires_consecutive_confirmation(self):
+        tracker = VerificationTracker(3)
+        self.assertFalse(tracker.record("mismatch")["confirmed"])
+        self.assertFalse(tracker.record("matched")["confirmed"])
+        self.assertFalse(tracker.record("matched")["confirmed"])
+        self.assertTrue(tracker.record("matched")["confirmed"])
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

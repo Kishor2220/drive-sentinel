@@ -84,3 +84,19 @@ class OpenCVIdentity:
         if a.shape != b.shape or a.size == 0:
             raise IdentityError("Stored enrollment is invalid.")
         return float((a @ b) / max(float(np.linalg.norm(a) * np.linalg.norm(b)), 1e-12))
+
+
+class VerificationTracker:
+    """Consecutive-result gate for advisory continuous identity checks."""
+    def __init__(self, confirmations=3):
+        self.confirmations = max(1, int(confirmations))
+        self._last = None
+        self._count = 0
+
+    def record(self, state):
+        if state == self._last:
+            self._count += 1
+        else:
+            self._last, self._count = state, 1
+        return {"state": state, "confirmed": self._count >= self.confirmations,
+                "consecutive": self._count, "required": self.confirmations}
