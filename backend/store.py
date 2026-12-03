@@ -152,6 +152,21 @@ class Store:
                     "advisory": True,
                 })
 
+    def record_liveness(self, status):
+        """Append the small, advisory challenge transition to a live session."""
+        kinds = {"preparing": "liveness_challenge_started", "completed": "liveness_challenge_completed",
+                 "timed_out": "liveness_challenge_timed_out"}
+        kind = kinds.get(status.get("state"))
+        if not kind:
+            return
+        with self.lock, self.db:
+            active = self.current()
+            if active and active["status"] == "running":
+                self.append(active["id"], kind, self.elapsed(active), {
+                    "challenge": status.get("challenge"), "state": status.get("state"),
+                    "progress": status.get("progress", 0), "advisory": True,
+                })
+
     def elapsed(self, row, now=None):
         if row["status"] == "running" and self.anchor is not None:
             return row["elapsed_ms"] + max(0, ((self.clock() if now is None else now) - self.anchor) // 1_000_000)

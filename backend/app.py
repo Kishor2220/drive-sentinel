@@ -59,7 +59,19 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.identity_monitor = ContinuousIdentity(app.state.store, app.state.identity_engine)
             app.state.landmarks = MediaPipeTasks()
             app.state.liveness = LivenessChallenge()
-            app.state.liveness_status = {"state":"not_started", "advisory":True}
+            app.state.liveness_status = app.state.liveness.tick(camera_available=False)
+            app.state.liveness_terminal_audit = None
+            def update_liveness(status):
+                previous = app.state.liveness_status
+                app.state.liveness_status = status
+                key = (app.state.liveness.challenge_id, status.get("state"))
+                if status.get("state") in {"completed", "timed_out"} and key != app.state.liveness_terminal_audit:
+                    app.state.store.record_liveness(status)
+                    app.state.liveness_terminal_audit = key
+                if status != previous:
+                    changed()
+                return status
+            app.state.update_liveness = update_liveness
             app.state.intervention = ZoneMonitor()
             app.state.intervention_status = {"state":"not_configured", "advisory":True}
             app.state.last_pedal_state = None
@@ -67,13 +79,13 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             def on_frame(frame):
                 evidence.record(frame)
                 app.state.identity_monitor.observe_frame(frame)
-                if frame.camera == "driver" and app.state.liveness.challenge:
+                if frame.camera == "driver" and app.state.liveness.state in {"preparing", "awaiting_response"}:
                     try:
                         result = app.state.landmarks.face(frame.jpeg, frame.received_ns // 1_000_000)
-                        if result.face_landmarks:
-                            app.state.liveness_status = app.state.liveness.observe(result.face_landmarks[0])
+                        update_liveness(app.state.liveness.observe(result.face_landmarks[0] if result.face_landmarks else None,
+                                                                     camera_available=True))
                     except LandmarkError as exc:
-                        app.state.liveness_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
+                        update_liveness(app.state.liveness.unavailable(str(exc)))
                 if frame.camera == "cabin":
                     try:
                         result = app.state.landmarks.hands(frame.jpeg, frame.received_ns // 1_000_000)
@@ -85,6 +97,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             async def flush_loop():
                 while True:
                     await asyncio.sleep(.10)
+                    update_liveness(app.state.liveness.tick(camera_available=cameras.get_latest("driver") is not None))
                     if evidence.flush():
                         changed()
 
@@ -151,6 +164,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     @app.post("/api/liveness/challenge")
     async def begin_liveness():
         app.state.liveness_status = app.state.liveness.begin()
+        app.state.liveness_terminal_audit = None
+        app.state.store.record_liveness(app.state.liveness_status)
         changed()
         return app.state.liveness_status
 
@@ -216,6 +231,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
         try:
             current = app.state.evidence.action(action)
             app.state.pedal_adapter.states = dict(current["pedals"])
+            if action in {"start", "end"}:
+                app.state.liveness_status = app.state.liveness.reset()
+                app.state.liveness_terminal_audit = None
             changed()
             return snapshot(current)
         except Conflict as exc:

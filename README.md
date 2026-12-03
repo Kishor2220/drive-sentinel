@@ -17,6 +17,12 @@ A local examiner dashboard for **stationary mock driving tests**. Milestone 2 ad
 - Changing the selected candidate, deleting that candidate, or losing a fresh driver-camera frame clears any prior identity confirmation. Identity state transitions during a running session are recorded once in its signed audit timeline, rather than once per camera frame.
 - Camera, face-model, liveness, and hand-intervention behavior remains advisory. This software has **not** passed physical camera or facial-authentication validation; perform the checklist in the Windows documentation before relying on it in a demonstration.
 
+## Liveness challenge
+
+Select **Start new liveness challenge** in the dashboard. The locally selected instruction is shown as either **Blink your eyes** or **Turn your head**, together with a live 20-second countdown, state, response progress, face/camera availability, and landmark processing rate. Blink scoring requires an open → closed → open sequence using normalized eye aspect ratio; head-turn scoring uses the nose location relative to the eye corners, not an absolute screen coordinate. Start, completion, and timeout are advisory audit events during an active session. Completed remains visible until another challenge or session reset.
+
+These checks are not certified presentation-attack detection and have not passed physical hardware validation. Missing faces or a disconnected driver camera continue the countdown so a challenge cannot remain pending indefinitely.
+
 ## Milestone 1 still works
 
 Start, pause, resume, and end sessions. The elapsed clock freezes during pause. Brake and clutch remain **simulated**. Session events persist in SQLite and broadcast over WebSocket. An end-of-session Ed25519 checkpoint signs the SHA-256 chain head. Examiner reports are for review.

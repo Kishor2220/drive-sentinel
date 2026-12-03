@@ -179,14 +179,65 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(tasks.face_model.name, "face_landmarker-1")
         self.assertEqual(tasks.hand_model.name, "hand_landmarker-1")
 
-    def test_liveness_requires_landmark_response(self):
-        check = LivenessChallenge(); check.challenge = "blink"; check.started = __import__("time").monotonic()
+    @staticmethod
+    def liveness_points(*, closed=False, nose_x=.5):
         point = lambda x, y: type("P", (), {"x":x,"y":y})()
-        points = [point(.5,.5) for _ in range(400)]
-        points[159], points[145], points[386], points[374] = point(.5,.6), point(.5,.4), point(.5,.6), point(.5,.4)
-        check.observe(points)
-        points[159], points[145], points[386], points[374] = point(.5,.51), point(.5,.49), point(.5,.51), point(.5,.49)
-        self.assertTrue(check.observe(points)["passed"])
+        points = [point(.5, .5) for _ in range(400)]
+        points[33], points[133], points[362], points[263] = point(.4,.5), point(.5,.5), point(.5,.5), point(.6,.5)
+        upper, lower = (.499, .501) if closed else (.48, .52)
+        points[159], points[145], points[158], points[153] = point(.45,upper), point(.45,lower), point(.46,upper), point(.46,lower)
+        points[386], points[374], points[385], points[380] = point(.55,upper), point(.55,lower), point(.54,upper), point(.54,lower)
+        points[1] = point(nose_x, .55)
+        return points
+
+    def test_liveness_blink_requires_open_closed_open_and_persists_completed(self):
+        now = [0.]
+        check = LivenessChallenge(clock=lambda:now[0], chooser=lambda _: "blink", preparation_s=1)
+        self.assertEqual(check.begin()["state"], "preparing")
+        check.observe(self.liveness_points())  # establish normalised EAR baseline
+        now[0] = 1
+        self.assertEqual(check.observe(self.liveness_points())["response_stage"], "await_closed")
+        now[0] = 2
+        self.assertEqual(check.observe(self.liveness_points(closed=True))["state"], "awaiting_response")
+        now[0] = 3
+        self.assertEqual(check.observe(self.liveness_points())["state"], "completed")
+        now[0] = 30
+        self.assertEqual(check.tick(camera_available=False)["state"], "completed")
+
+    def test_liveness_head_turn_uses_relative_landmarks(self):
+        now = [0.]
+        check = LivenessChallenge(clock=lambda:now[0], chooser=lambda _: "turn_head", preparation_s=0)
+        check.begin(); check.observe(self.liveness_points(nose_x=.5))
+        now[0] = 1
+        result = check.observe(self.liveness_points(nose_x=.46))
+        self.assertEqual((result["state"], result["progress"]), ("completed", 1.0))
+
+    def test_liveness_times_out_without_face_or_camera_frames(self):
+        now = [0.]
+        check = LivenessChallenge(clock=lambda:now[0], chooser=lambda _: "blink", preparation_s=1)
+        check.begin()
+        now[0] = 1
+        missing = check.observe(None, camera_available=True)
+        self.assertEqual((missing["state"], missing["face_detected"]), ("awaiting_response", False))
+        now[0] = 20
+        timed_out = check.tick(camera_available=False)
+        self.assertEqual((timed_out["state"], timed_out["camera_available"], timed_out["remaining_s"]), ("timed_out", False, 0))
+
+    def test_liveness_audits_start_and_timeout_in_active_session(self):
+        app = create_app(self.temp.name, serve_ui=False)
+        with TestClient(app) as client:
+            session = client.post("/api/session/start").json()["session"]["id"]
+            self.assertEqual(client.post("/api/liveness/challenge").json()["state"], "preparing")
+            app.state.liveness.state = "completed"
+            app.state.update_liveness(app.state.liveness.tick(camera_available=False))
+            self.assertEqual(client.post("/api/liveness/challenge").json()["state"], "preparing")
+            app.state.liveness.started -= 21
+            app.state.update_liveness(app.state.liveness.tick(camera_available=False))
+            self.assertEqual(client.get("/api/state").json()["liveness"]["state"], "timed_out")
+            kinds = [event["kind"] for event in app.state.store.report(session)["events"]]
+            self.assertIn("liveness_challenge_started", kinds)
+            self.assertIn("liveness_challenge_completed", kinds)
+            self.assertIn("liveness_challenge_timed_out", kinds)
 
     def test_cabin_zone_requires_consecutive_hand_frames(self):
         zone = ZoneMonitor(confirmations=2)

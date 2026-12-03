@@ -5,6 +5,7 @@ import {useLive} from './useLive.js';
 import {Camera, EvidenceFrames} from './Camera.jsx';
 import {eventEvidence} from './camera.js';
 import {identitySummary, selectedCandidateLabel} from './identity.js';
+import {livenessSummary} from './liveness.js';
 import './index.css';
 
 const label = (s = '') => String(s).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
@@ -111,6 +112,7 @@ function App() {
     setIntegrity({id, value, lastSeq: state?.events?.at(-1)?.seq});
   });
   const shownIntegrity = integrity?.id === session?.id && integrity?.lastSeq === state?.events?.at(-1)?.seq ? integrity?.value : null;
+  const livenessStatus = livenessSummary(state?.liveness);
   return <>
     <header className="border-b border-slate-800 bg-slate-950">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6">
@@ -146,10 +148,16 @@ function App() {
             <h2 className="font-semibold">Session signals</h2>
             <dl className="mt-3 space-y-3 text-sm">
               <div><dt>Candidate identity</dt><dd className="mt-1 space-y-1"><Badge tone={state?.identity?.confirmed ? 'good' : state?.identity?.state === 'mismatch' ? 'bad' : 'warn'}>{identitySummary(state?.identity).state}</Badge><p className="text-xs text-slate-400">{identitySummary(state?.identity).confirmed} · similarity {identitySummary(state?.identity).similarity} · observations {identitySummary(state?.identity).consecutive}/{identitySummary(state?.identity).required || '—'}</p></dd></div>
-              <div className="flex flex-wrap justify-between gap-2"><dt>Liveness</dt><dd><Badge tone="warn">{label(state?.liveness?.state || 'Not started')}</Badge></dd></div>
+              <div><dt>Liveness</dt><dd className="mt-1"><Badge tone={state?.liveness?.state === 'completed' ? 'good' : state?.liveness?.state === 'timed_out' || state?.liveness?.state === 'unavailable' ? 'bad' : 'warn'}>{livenessStatus.state}</Badge></dd></div>
               <div className="flex flex-wrap justify-between gap-2"><dt>Instructor hand alerts</dt><dd><Badge>{state?.cameras?.cabin?.intervention_status ? label(state.cameras.cabin.intervention_status) : 'Not enabled'}</Badge></dd></div>
             </dl>
-            <button className="btn mt-3" disabled={controlsOff} onClick={liveness}>Start liveness challenge</button>
+            <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3" aria-label="Liveness challenge">
+              <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-cyan-100">{livenessStatus.instruction}</p><span className="font-mono text-lg text-cyan-200">{livenessStatus.countdown}</span></div>
+              <p className="mt-1 text-xs text-slate-400">State: {livenessStatus.state} · Progress: {livenessStatus.progress}% · Stage: {livenessStatus.stage}</p>
+              <p className="mt-1 text-xs text-slate-400">{livenessStatus.face} · {livenessStatus.camera} · Landmark processing: {livenessStatus.fps} fps</p>
+              {state?.liveness?.detail && <p className="mt-1 text-xs text-amber-200">{state.liveness.detail}</p>}
+              <button className="btn mt-3" disabled={controlsOff} onClick={liveness}>Start new liveness challenge</button>
+            </div>
             <div className="mt-4 border-t border-slate-800 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Instructor pedals</h3><Badge tone="warn">Simulated input</Badge></div>
               <div className="mt-3 flex flex-wrap gap-2">
