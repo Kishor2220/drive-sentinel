@@ -19,6 +19,7 @@ from .landmarks import LandmarkError, MediaPipeTasks
 from .liveness import LivenessChallenge
 from .intervention import ZoneMonitor
 from .pedals import PedalAdapter
+from .postgres_sync import PostgresSync, SyncUnavailable
 from .store import Conflict, Store
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
@@ -243,6 +244,16 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             return JSONResponse(report_data, headers={"Content-Disposition":f'attachment; filename="drive-sentinel-{session_id}.json"'})
         except KeyError as exc:
             raise HTTPException(404, "Session not found.") from exc
+
+    @app.post("/api/report/{session_id}/sync")
+    async def sync_report(session_id: str):
+        try:
+            result = PostgresSync(os.environ.get("DRIVE_SENTINEL_POSTGRES_DSN")).sync_report(app.state.store.report(session_id))
+            return result
+        except KeyError as exc:
+            raise HTTPException(404, "Session not found.") from exc
+        except SyncUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
 
     @app.get("/api/integrity/{session_id}")
     async def integrity(session_id: str):

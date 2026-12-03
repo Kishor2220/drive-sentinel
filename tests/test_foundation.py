@@ -173,6 +173,7 @@ class FoundationTests(unittest.TestCase):
             export = client.get("/api/report/"+current["id"]+"/download.json")
             self.assertEqual(export.status_code, 200)
             self.assertEqual(export.json()["session"]["id"], current["id"])
+            self.assertEqual(client.post("/api/report/"+current["id"]+"/sync").status_code, 503)
             self.assertTrue(report["integrity"]["valid"])
             self.assertTrue(report["integrity"]["signature_valid"])
             self.assertEqual(report["simulated_pedal_presses"],1)
