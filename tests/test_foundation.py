@@ -96,6 +96,15 @@ class FoundationTests(unittest.TestCase):
         event = store.db.execute("SELECT state,confirmed FROM identity_events").fetchone()
         self.assertEqual((event["state"], event["confirmed"]), ("matched", 1))
 
+    def test_identity_audit_is_scoped_to_running_session_report(self):
+        store = Store(self.temp.name)
+        self.addCleanup(store.db.close)
+        session = store.transition("start")["session"]["id"]
+        candidate = store.register_candidate("Asha", True, Observation([1.], {}))
+        store.record_identity(candidate["id"], {"state":"matched", "confirmed":True, "similarity":.9, "advisory":True})
+        store.transition("end")
+        self.assertEqual(store.report(session)["identity_observations"][0]["state"], "matched")
+
     def test_landmark_models_default_to_ignored_verified_cache(self):
         tasks = MediaPipeTasks()
         self.assertEqual(tasks.face_model.name, "face_landmarker-1")

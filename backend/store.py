@@ -77,7 +77,7 @@ class Store:
           result TEXT NOT NULL, similarity REAL, detail TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS identity_events (
-          id TEXT PRIMARY KEY, candidate_id TEXT REFERENCES candidates(id), at TEXT NOT NULL,
+          id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions(id), candidate_id TEXT REFERENCES candidates(id), at TEXT NOT NULL,
           state TEXT NOT NULL, similarity REAL, confirmed INTEGER NOT NULL, detail TEXT NOT NULL
         );
         """)
@@ -137,7 +137,9 @@ class Store:
     def record_identity(self, candidate_id, status):
         detail = {key:value for key, value in status.items() if key not in {"candidate_id", "state", "similarity", "confirmed"}}
         with self.lock, self.db:
-            self.db.execute("INSERT INTO identity_events VALUES(?,?,?,?,?,?,?)", (str(uuid4()), candidate_id, utc(), status["state"],
+            active = self.current()
+            session_id = active["id"] if active and active["status"] == "running" else None
+            self.db.execute("INSERT INTO identity_events VALUES(?,?,?,?,?,?,?,?)", (str(uuid4()), session_id, candidate_id, utc(), status["state"],
                             status.get("similarity"), int(bool(status.get("confirmed"))), canonical(detail).decode()))
 
     def elapsed(self, row, now=None):
@@ -345,7 +347,9 @@ class Store:
             media = self.evidence_integrity(id,events)
             integrity = {"valid":bool(chain and media and (signed if ended else signed is None)),
                          "events_checked":len(records), "signature_valid":signed, "evidence_valid":media}
+            identity = [dict(rec) for rec in self.db.execute("SELECT at,state,similarity,confirmed,detail FROM identity_events WHERE session_id=? ORDER BY at", (id,))]
             return {"session":self.summary(row), "events":self.attach_evidence(events,row), "integrity":integrity,
+                    "identity_observations":identity,
                     "outcome":"Examiner review only; no automated pass or fail.",
                     "simulated_pedal_presses":sum(e.get("kind") == "pedal_pressed" for e in events),
                     "checkpoint": {"seq":row["final_seq"],"head":row["final_hash"],"signature":row["final_sig"],
