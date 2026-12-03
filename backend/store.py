@@ -81,6 +81,9 @@ class Store:
           state TEXT NOT NULL, similarity REAL, confirmed INTEGER NOT NULL, detail TEXT NOT NULL
         );
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(identity_events)")}
+        if "session_id" not in columns:
+            self.db.execute("ALTER TABLE identity_events ADD COLUMN session_id TEXT REFERENCES sessions(id)")
         self.anchor = None
         self.pedals = dict(brake=False, clutch=False)
         with self.lock, self.db:
@@ -139,7 +142,7 @@ class Store:
         with self.lock, self.db:
             active = self.current()
             session_id = active["id"] if active and active["status"] == "running" else None
-            self.db.execute("INSERT INTO identity_events VALUES(?,?,?,?,?,?,?,?)", (str(uuid4()), session_id, candidate_id, utc(), status["state"],
+            self.db.execute("INSERT INTO identity_events(id,session_id,candidate_id,at,state,similarity,confirmed,detail) VALUES(?,?,?,?,?,?,?,?)", (str(uuid4()), session_id, candidate_id, utc(), status["state"],
                             status.get("similarity"), int(bool(status.get("confirmed"))), canonical(detail).decode()))
 
     def elapsed(self, row, now=None):
