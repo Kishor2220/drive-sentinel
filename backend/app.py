@@ -7,6 +7,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -232,6 +233,14 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     async def report(session_id: str):
         try:
             return app.state.store.report(session_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Session not found.") from exc
+
+    @app.get("/api/report/{session_id}/download.json")
+    async def download_report(session_id: str):
+        try:
+            report_data = app.state.store.report(session_id)
+            return JSONResponse(report_data, headers={"Content-Disposition":f'attachment; filename="drive-sentinel-{session_id}.json"'})
         except KeyError as exc:
             raise HTTPException(404, "Session not found.") from exc
 
