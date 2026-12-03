@@ -156,8 +156,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
                     if reader in done:
                         # TestClient and ASGI servers are allowed to cancel a pending
                         # receive as part of closing a WebSocket scope.  That is a
-                        # normal client disconnect for this reader task, not a
-                        # cancellation of this handler or of application shutdown.
+                        # normal client disconnect for this reader task.
                         try:
                             message = reader.result()
                         except asyncio.CancelledError:
@@ -168,6 +167,12 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None):
                 finally:
                     update.cancel()
                     await asyncio.gather(update, return_exceptions=True)
+        except asyncio.CancelledError:
+            # Starlette closes TestClient WebSocket scopes by cancelling the
+            # endpoint task.  Treat that transport teardown like a disconnect;
+            # the finally block still releases every task and listener.  Other
+            # exceptions continue to propagate.
+            pass
         except (WebSocketDisconnect, OSError):
             pass
         finally:
