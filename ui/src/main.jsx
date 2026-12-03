@@ -100,6 +100,7 @@ function App() {
     accept(await request('/api/pedal', {pedal:key, pressed: !state?.pedals?.[key]}));
     setIntegrity(null);
   });
+  const liveness = () => run(async () => accept({...state, liveness: await request('/api/liveness/challenge', {})}));
   const history = id => run(async () => {
     setReport(await request('/api/report/' + encodeURIComponent(id)));
   });
@@ -143,8 +144,10 @@ function App() {
             <h2 className="font-semibold">Session signals</h2>
             <dl className="mt-3 space-y-3 text-sm">
               <div className="flex flex-wrap justify-between gap-2"><dt>Candidate identity</dt><dd><Badge>{label(state?.identity || 'Not available')}</Badge></dd></div>
+              <div className="flex flex-wrap justify-between gap-2"><dt>Liveness</dt><dd><Badge tone="warn">{label(state?.liveness?.state || 'Not started')}</Badge></dd></div>
               <div className="flex flex-wrap justify-between gap-2"><dt>Instructor hand alerts</dt><dd><Badge>{state?.cameras?.cabin?.intervention_status ? label(state.cameras.cabin.intervention_status) : 'Not enabled'}</Badge></dd></div>
             </dl>
+            <button className="btn mt-3" disabled={controlsOff} onClick={liveness}>Start liveness challenge</button>
             <div className="mt-4 border-t border-slate-800 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Instructor pedals</h3><Badge tone="warn">Simulated input</Badge></div>
               <div className="mt-3 flex flex-wrap gap-2">
