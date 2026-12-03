@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {elapsed, localTime, mediaPath, point, request} from './api.js';
 import {useLive} from './useLive.js';
@@ -52,6 +52,26 @@ function Timeline({events = [], clockAt}) {
         {evidence.length ? <EvidenceFrames items={evidence} seq={active.seq}/> : previousEvidence ? <img className="mt-3 max-h-56 rounded-lg" src={previousEvidence} alt={'Evidence for event '+active.seq}/> : <p className="mt-2 text-slate-400">No camera evidence linked to this event.</p>}
       </>}
     </div>
+  </section>;
+}
+async function imageBase64(file) {
+  if (!file || !/^image\/(jpeg|png)$/i.test(file.type) || file.size > 5_000_000) throw Error('Choose a JPEG or PNG under 5 MB. The image is processed locally and is not retained.');
+  const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
+  return String(data).split(',', 2)[1];
+}
+function Candidates({run, disabled}) {
+  const [items, setItems] = useState([]), [name, setName] = useState(''), [consent, setConsent] = useState(false), [file, setFile] = useState(null), [selected, setSelected] = useState(null), [result, setResult] = useState(null);
+  const load = async () => setItems((await request('/api/candidates')).candidates);
+  useEffect(() => { load().catch(() => {}); }, []);
+  async function enroll() { await run(async () => { const image_base64 = await imageBase64(file); await request('/api/candidates', {display_name:name, consent, image_base64}); setName(''); setConsent(false); setFile(null); await load(); }); }
+  async function authenticate() { await run(async () => { const image_base64 = await imageBase64(file); setResult(await request('/api/candidates/'+encodeURIComponent(selected)+'/authenticate', {image_base64})); }); }
+  async function remove(id) { await run(async () => { const response = await fetch('/api/candidates/'+encodeURIComponent(id), {method:'DELETE'}); if (!response.ok) throw Error('Could not delete candidate.'); if (selected === id) setSelected(null); await load(); }); }
+  return <section className="panel" aria-label="Candidate identity management"><h2 className="font-semibold">Candidate identity</h2><p className="mt-1 text-sm text-slate-400">Face images are processed locally for enrollment or authentication and are not stored. Automated results are advisory only.</p>
+    <div className="mt-3 grid gap-2 sm:grid-cols-2"><input className="btn text-left" value={name} maxLength="120" placeholder="Candidate name" onChange={e => setName(e.target.value)}/><input className="btn" type="file" accept="image/jpeg,image/png" onChange={e => setFile(e.target.files?.[0] || null)}/></div>
+    <label className="mt-3 flex gap-2 text-sm text-slate-300"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/> I have explicit consent for local biometric processing.</label>
+    <div className="mt-3 flex flex-wrap gap-2"><button className="btn primary" disabled={disabled || !name || !file || !consent} onClick={enroll}>Enroll candidate</button>{selected && <button className="btn" disabled={disabled || !file} onClick={authenticate}>Authenticate selected</button>}</div>
+    <div className="mt-3 flex flex-wrap gap-2">{items.length ? items.map(item => <div key={item.id} className={'rounded border p-2 text-sm '+(selected === item.id ? 'border-cyan-500' : 'border-slate-700')}><button type="button" onClick={() => setSelected(item.id)}>{item.display_name} · {item.enrollment_samples} sample{item.enrollment_samples === 1 ? '' : 's'}</button><button className="ml-2 text-rose-300" disabled={disabled} onClick={() => remove(item.id)}>Delete</button></div>) : <span className="text-sm text-slate-400">No locally enrolled candidates.</span>}</div>
+    {result && <p className="mt-3 text-sm text-slate-300">{result.candidate.display_name}: <strong>{label(result.result)}</strong> · similarity {result.similarity} · {result.advisory}</p>}
   </section>;
 }
 function App() {
@@ -115,6 +135,7 @@ function App() {
         <Camera title="Driver camera" subtitle="Laptop webcam · Identity verification" data={state?.cameras?.driver} live={live}/>
         <Camera title="Cabin camera" subtitle="Android camera · Instructor hand monitoring" data={state?.cameras?.cabin} live={live}/>
       </section>
+      <Candidates run={run} disabled={readOnly}/>
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_2fr]">
         <div className="space-y-4">
           <section className="panel">
