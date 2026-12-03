@@ -4,3 +4,4 @@ cryptography==50.0.0
 websockets==16.0
 httpx==0.28.1
 opencv-python-headless==5.1.0.95
+mediapipe==0.10.35

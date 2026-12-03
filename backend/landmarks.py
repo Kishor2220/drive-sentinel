@@ -1,0 +1,49 @@
+"""Local MediaPipe task adapters; no network calls or frame retention."""
+from __future__ import annotations
+
+from pathlib import Path
+from tools.fetch_models import default_cache
+
+
+class LandmarkError(RuntimeError): pass
+
+
+class MediaPipeTasks:
+    def __init__(self, face_model=None, hand_model=None):
+        cache = default_cache()
+        self.face_model = Path(face_model or cache / "face_landmarker-1")
+        self.hand_model = Path(hand_model or cache / "hand_landmarker-1")
+        self._face = self._hand = None
+
+    def _api(self):
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks import python
+            from mediapipe.tasks.python import vision
+            return mp, python, vision
+        except ImportError as exc:
+            raise LandmarkError("MediaPipe runtime is unavailable; install the pinned dependency.") from exc
+
+    def _load(self, kind):
+        mp, python, vision = self._api()
+        path = self.face_model if kind == "face" else self.hand_model
+        if not path.is_file(): raise LandmarkError(f"Verified {kind} landmark model is unavailable.")
+        if kind == "face" and self._face is None:
+            self._face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
+                base_options=python.BaseOptions(model_asset_path=str(path)), running_mode=vision.RunningMode.VIDEO,
+                output_face_blendshapes=True, num_faces=1))
+        if kind == "hand" and self._hand is None:
+            self._hand = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
+                base_options=python.BaseOptions(model_asset_path=str(path)), running_mode=vision.RunningMode.VIDEO,
+                num_hands=2, min_hand_detection_confidence=.5))
+        return self._face if kind == "face" else self._hand
+
+    def image(self, jpeg):
+        import cv2, mediapipe as mp
+        import numpy as np
+        image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if image is None: raise LandmarkError("Camera JPEG could not be decoded.")
+        return mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+
+    def face(self, jpeg, timestamp_ms): return self._load("face").detect_for_video(self.image(jpeg), timestamp_ms)
+    def hands(self, jpeg, timestamp_ms): return self._load("hand").detect_for_video(self.image(jpeg), timestamp_ms)

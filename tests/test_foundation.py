@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.identity import ContinuousIdentity, Observation, VerificationTracker
+from backend.landmarks import MediaPipeTasks
 from backend.store import Store, canonical, digest
 from tools.fetch_models import fetch
 
@@ -90,6 +91,11 @@ class FoundationTests(unittest.TestCase):
         self.assertTrue(status["advisory"])
         event = store.db.execute("SELECT state,confirmed FROM identity_events").fetchone()
         self.assertEqual((event["state"], event["confirmed"]), ("matched", 1))
+
+    def test_landmark_models_default_to_ignored_verified_cache(self):
+        tasks = MediaPipeTasks()
+        self.assertEqual(tasks.face_model.name, "face_landmarker-1")
+        self.assertEqual(tasks.hand_model.name, "hand_landmarker-1")
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
