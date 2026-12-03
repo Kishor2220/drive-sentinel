@@ -8,7 +8,7 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] M3 local candidate enrollment/authentication API and dashboard controls.
 - [x] Verified YuNet/SFace model manifest, checksum validation, retrying local cache downloader.
 - [x] MediaPipe Face/Hand task model manifest and lazy CPU task adapter.
-- [x] M4 bounded continuous identity, advisory liveness challenge workflow, and session-scoped identity audit.
+- [x] M4 bounded continuous identity, advisory liveness challenge workflow, session-scoped identity audit, candidate-change reset, stale-camera reset, and readable dashboard status.
 - [x] M5 advisory cabin hand-zone detection with consecutive-frame confirmation and explicit uncertain ownership.
 - [x] M6 debounced simulated pedal adapter integrated with evidence association.
 

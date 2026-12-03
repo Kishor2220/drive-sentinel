@@ -122,6 +122,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     def snapshot(base=None):
         state = base if base is not None else app.state.store.state()
         state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
+        # A missing or stale frame cannot carry a prior positive assertion.
+        if app.state.cameras.get_latest("driver") is None:
+            app.state.identity_monitor.driver_unavailable()
         state["identity"] = app.state.identity_monitor.status
         state["liveness"] = app.state.liveness_status
         state["intervention"] = app.state.intervention_status
@@ -181,6 +184,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     async def delete_candidate(candidate_id: str):
         try:
             app.state.store.delete_candidate(candidate_id)
+            app.state.identity_monitor.selected_candidate_deleted(candidate_id)
             changed()
             return {"deleted": True}
         except KeyError as exc:

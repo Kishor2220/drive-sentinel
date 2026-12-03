@@ -99,24 +99,74 @@ class VerificationTracker:
             self._count += 1
         else:
             self._last, self._count = state, 1
-        return {"state": state, "confirmed": self._count >= self.confirmations,
+        # Confirmation is a positive identity assertion, not merely a stable
+        # classifier output. Repeated uncertainty or mismatch must never look
+        # like a confirmed driver.
+        return {"state": state, "confirmed": state == "matched" and self._count >= self.confirmations,
                 "consecutive": self._count, "required": self.confirmations}
+
+    def reset(self):
+        self._last = None
+        self._count = 0
 
 
 class ContinuousIdentity:
     """Bounded-rate local driver checks; all outcomes remain advisory."""
     def __init__(self, store, engine, interval_s=3, confirmations=3):
         self.store, self.engine = store, engine
-        self.interval_s, self.tracker = float(interval_s), VerificationTracker(confirmations)
+        self.interval_s, self.confirmations = float(interval_s), max(1, int(confirmations))
+        self.tracker = VerificationTracker(self.confirmations)
         self.candidate_id = None
         self.last_at = 0.0
         self.status = {"state":"not_configured", "advisory":True}
+        self._last_audit_key = None
+
+    def _record_transition(self, candidate_id=None):
+        """Persist meaningful state changes, never every video frame."""
+        audit_candidate = candidate_id if candidate_id is not None else self.candidate_id
+        key = (audit_candidate, self.status.get("state"), bool(self.status.get("confirmed")))
+        if key == self._last_audit_key:
+            return
+        self._last_audit_key = key
+        if audit_candidate:
+            self.store.record_identity(audit_candidate, self.status)
+
+    def reset(self, state, *, clear_candidate=False, detail=None, audit_candidate_id=None):
+        """Invalidate prior observations after a source or selection change."""
+        previous = self.candidate_id
+        self.tracker.reset()
+        self.last_at = 0.0
+        if clear_candidate:
+            self.candidate_id = None
+        self.status = {"state":state, "candidate_id":self.candidate_id, "confirmed":False,
+                       "consecutive":0, "required":self.confirmations, "advisory":True}
+        if detail:
+            self.status["detail"] = detail
+        self._record_transition(audit_candidate_id or previous)
+        return self.status
 
     def select(self, candidate_id):
         if not self.store.enrollment_vectors(candidate_id):
             raise KeyError(candidate_id)
+        # Selecting a person always starts with a fresh consecutive-result gate.
         self.candidate_id, self.last_at = candidate_id, 0.0
-        self.status = {"state":"waiting_for_driver_frame", "candidate_id":candidate_id, "advisory":True}
+        self.tracker.reset()
+        self.status = {"state":"waiting_for_driver_frame", "candidate_id":candidate_id,
+                       "confirmed":False, "consecutive":0, "required":self.confirmations,
+                       "advisory":True}
+        self._record_transition()
+        return self.status
+
+    def driver_unavailable(self):
+        if self.candidate_id and self.status.get("state") != "driver_camera_unavailable":
+            return self.reset("driver_camera_unavailable", detail="No fresh driver-camera frame is available.")
+        return None
+
+    def selected_candidate_deleted(self, candidate_id):
+        if self.candidate_id == candidate_id:
+            return self.reset("selected_candidate_deleted", clear_candidate=True,
+                              detail="The selected candidate was deleted.", audit_candidate_id=candidate_id)
+        return None
 
     def observe_frame(self, frame):
         if frame.camera != "driver" or not self.candidate_id or time.monotonic() - self.last_at < self.interval_s:
@@ -129,5 +179,5 @@ class ContinuousIdentity:
             self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "advisory":True}
         except IdentityError as exc:
             self.status = self.tracker.record("uncertain") | {"candidate_id":self.candidate_id, "detail":str(exc), "advisory":True}
-        self.store.record_identity(self.candidate_id, self.status)
+        self._record_transition()
         return self.status

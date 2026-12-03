@@ -144,6 +144,13 @@ class Store:
             session_id = active["id"] if active and active["status"] == "running" else None
             self.db.execute("INSERT INTO identity_events(id,session_id,candidate_id,at,state,similarity,confirmed,detail) VALUES(?,?,?,?,?,?,?,?)", (str(uuid4()), session_id, candidate_id, utc(), status["state"],
                             status.get("similarity"), int(bool(status.get("confirmed"))), canonical(detail).decode()))
+            if session_id:
+                self.append(session_id, "identity_state_changed", self.elapsed(active), {
+                    "candidate_id": candidate_id, "state": status["state"],
+                    "confirmed": bool(status.get("confirmed")), "similarity": status.get("similarity"),
+                    "consecutive": status.get("consecutive", 0), "required": status.get("required"),
+                    "advisory": True,
+                })
 
     def elapsed(self, row, now=None):
         if row["status"] == "running" and self.anchor is not None:

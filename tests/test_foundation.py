@@ -76,6 +76,9 @@ class FoundationTests(unittest.TestCase):
     def test_continuous_identity_requires_consecutive_confirmation(self):
         tracker = VerificationTracker(3)
         self.assertFalse(tracker.record("mismatch")["confirmed"])
+        self.assertFalse(tracker.record("mismatch")["confirmed"])
+        self.assertFalse(tracker.record("uncertain")["confirmed"])
+        self.assertFalse(tracker.record("uncertain")["confirmed"])
         self.assertFalse(tracker.record("matched")["confirmed"])
         self.assertFalse(tracker.record("matched")["confirmed"])
         self.assertTrue(tracker.record("matched")["confirmed"])
@@ -94,8 +97,73 @@ class FoundationTests(unittest.TestCase):
         status = monitor.observe_frame(frame)
         self.assertEqual(status["state"], "matched")
         self.assertTrue(status["advisory"])
-        event = store.db.execute("SELECT state,confirmed FROM identity_events").fetchone()
+        event = store.db.execute("SELECT state,confirmed FROM identity_events ORDER BY rowid DESC LIMIT 1").fetchone()
         self.assertEqual((event["state"], event["confirmed"]), ("matched", 1))
+
+    def test_identity_selection_and_source_loss_clear_confirmation(self):
+        class Engine:
+            threshold = .8
+            def observe(self, image): return Observation([1.0], {"faces":1})
+            def similarity(self, a, b): return 1.0
+        store = Store(self.temp.name)
+        self.addCleanup(store.db.close)
+        first = store.register_candidate("Asha", True, Observation([1.], {}))
+        second = store.register_candidate("Bina", True, Observation([1.], {}))
+        monitor = ContinuousIdentity(store, Engine(), interval_s=0, confirmations=2)
+        frame = type("Frame", (), {"camera":"driver", "jpeg":b"synthetic"})()
+        monitor.select(first["id"])
+        monitor.observe_frame(frame); self.assertFalse(monitor.status["confirmed"])
+        monitor.observe_frame(frame); self.assertTrue(monitor.status["confirmed"])
+        monitor.select(second["id"])
+        self.assertEqual(monitor.status["consecutive"], 0)
+        self.assertFalse(monitor.status["confirmed"])
+        monitor.driver_unavailable()
+        self.assertEqual(monitor.status["state"], "driver_camera_unavailable")
+        self.assertFalse(monitor.status["confirmed"])
+        monitor.selected_candidate_deleted(second["id"])
+        self.assertIsNone(monitor.candidate_id)
+        self.assertFalse(monitor.status["confirmed"])
+
+    def test_identity_transitions_are_audited_once_per_change(self):
+        class Engine:
+            threshold = .8
+            def observe(self, image): return Observation([1.0], {})
+            def similarity(self, a, b): return 1.0
+        store = Store(self.temp.name)
+        self.addCleanup(store.db.close)
+        session = store.transition("start")["session"]["id"]
+        candidate = store.register_candidate("Asha", True, Observation([1.], {}))
+        monitor = ContinuousIdentity(store, Engine(), interval_s=0, confirmations=2)
+        frame = type("Frame", (), {"camera":"driver", "jpeg":b"synthetic"})()
+        monitor.select(candidate["id"])
+        monitor.observe_frame(frame)
+        monitor.observe_frame(frame)
+        monitor.observe_frame(frame)
+        monitor.driver_unavailable()
+        monitor.driver_unavailable()
+        kinds = [event["kind"] for event in store.report(session)["events"]]
+        self.assertEqual(kinds.count("identity_state_changed"), 4)
+        self.assertEqual(store.report(session)["identity_observations"][-1]["state"], "driver_camera_unavailable")
+
+    def test_identity_selection_endpoint_exposes_fields_and_deletion_clears_it(self):
+        class Identity:
+            threshold = .8
+            def observe(self, value): return Observation([1.], {})
+            def similarity(self, a, b): return 1.0
+        with TestClient(create_app(self.temp.name, serve_ui=False, identity_engine=Identity())) as client:
+            candidate = client.post("/api/candidates", json={"display_name":"Asha", "consent":True, "image_base64":"enroll"}).json()["candidate"]
+            selected = client.post(f"/api/identity/select/{candidate['id']}").json()
+            self.assertEqual(selected["candidate_id"], candidate["id"])
+            self.assertEqual((selected["state"], selected["confirmed"], selected["consecutive"], selected["required"]),
+                             ("waiting_for_driver_frame", False, 0, 3))
+            unavailable = client.get("/api/state").json()["identity"]
+            self.assertEqual(unavailable["state"], "driver_camera_unavailable")
+            self.assertFalse(unavailable["confirmed"])
+            self.assertEqual(client.delete(f"/api/candidates/{candidate['id']}").status_code, 200)
+            deleted = client.get("/api/state").json()["identity"]
+            self.assertEqual(deleted["state"], "selected_candidate_deleted")
+            self.assertIsNone(deleted["candidate_id"])
+            self.assertFalse(deleted["confirmed"])
 
     def test_identity_audit_is_scoped_to_running_session_report(self):
         store = Store(self.temp.name)

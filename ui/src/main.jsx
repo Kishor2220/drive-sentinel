@@ -4,6 +4,7 @@ import {elapsed, localTime, mediaPath, point, request} from './api.js';
 import {useLive} from './useLive.js';
 import {Camera, EvidenceFrames} from './Camera.jsx';
 import {eventEvidence} from './camera.js';
+import {identitySummary, selectedCandidateLabel} from './identity.js';
 import './index.css';
 
 const label = (s = '') => String(s).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
@@ -59,20 +60,21 @@ async function imageBase64(file) {
   const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
   return String(data).split(',', 2)[1];
 }
-function Candidates({run, disabled}) {
+function Candidates({run, disabled, identity, onIdentity}) {
   const [items, setItems] = useState([]), [name, setName] = useState(''), [consent, setConsent] = useState(false), [file, setFile] = useState(null), [selected, setSelected] = useState(null), [result, setResult] = useState(null);
   const load = async () => setItems((await request('/api/candidates')).candidates);
   useEffect(() => { load().catch(() => {}); }, []);
   async function enroll() { await run(async () => { const image_base64 = await imageBase64(file); await request('/api/candidates', {display_name:name, consent, image_base64}); setName(''); setConsent(false); setFile(null); await load(); }); }
   async function authenticate() { await run(async () => { const image_base64 = await imageBase64(file); setResult(await request('/api/candidates/'+encodeURIComponent(selected)+'/authenticate', {image_base64})); }); }
-  async function monitor() { await run(async () => { setResult(await request('/api/identity/select/'+encodeURIComponent(selected), {})); }); }
+  async function monitor() { await run(async () => { const next = await request('/api/identity/select/'+encodeURIComponent(selected), {}); setResult(next); onIdentity(next); }); }
   async function remove(id) { await run(async () => { const response = await fetch('/api/candidates/'+encodeURIComponent(id), {method:'DELETE'}); if (!response.ok) throw Error('Could not delete candidate.'); if (selected === id) setSelected(null); await load(); }); }
   return <section className="panel" aria-label="Candidate identity management"><h2 className="font-semibold">Candidate identity</h2><p className="mt-1 text-sm text-slate-400">Face images are processed locally for enrollment or authentication and are not stored. Automated results are advisory only.</p>
     <div className="mt-3 grid gap-2 sm:grid-cols-2"><input className="btn text-left" value={name} maxLength="120" placeholder="Candidate name" onChange={e => setName(e.target.value)}/><input className="btn" type="file" accept="image/jpeg,image/png" onChange={e => setFile(e.target.files?.[0] || null)}/></div>
     <label className="mt-3 flex gap-2 text-sm text-slate-300"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/> I have explicit consent for local biometric processing.</label>
-    <div className="mt-3 flex flex-wrap gap-2"><button className="btn primary" disabled={disabled || !name || !file || !consent} onClick={enroll}>Enroll candidate</button>{selected && <><button className="btn" disabled={disabled || !file} onClick={authenticate}>Authenticate selected</button><button className="btn" disabled={disabled} onClick={monitor}>Monitor selected driver</button></>}</div>
+    <div className="mt-3 flex flex-wrap gap-2"><button className="btn primary" disabled={disabled || !name || !file || !consent} onClick={enroll}>Enroll candidate</button>{selected && <><button className="btn" disabled={disabled || !file} onClick={authenticate}>Authenticate selected</button><button className="btn" disabled={disabled} onClick={monitor}>Select for driver monitoring</button></>}</div>
     <div className="mt-3 flex flex-wrap gap-2">{items.length ? items.map(item => <div key={item.id} className={'rounded border p-2 text-sm '+(selected === item.id ? 'border-cyan-500' : 'border-slate-700')}><button type="button" onClick={() => setSelected(item.id)}>{item.display_name} · {item.enrollment_samples} sample{item.enrollment_samples === 1 ? '' : 's'}</button><button className="ml-2 text-rose-300" disabled={disabled} onClick={() => remove(item.id)}>Delete</button></div>) : <span className="text-sm text-slate-400">No locally enrolled candidates.</span>}</div>
-    {result && <p className="mt-3 text-sm text-slate-300">{result.candidate ? <>{result.candidate.display_name}: <strong>{label(result.result)}</strong> · similarity {result.similarity} · {result.advisory}</> : <>Driver monitoring: {label(result.state)} · advisory only.</>}</p>}
+    {identity?.candidate_id && <p className="mt-3 rounded-lg border border-cyan-800 bg-cyan-950/30 p-2 text-sm text-cyan-100">Selected for driver monitoring: <strong>{selectedCandidateLabel(identity, items)}</strong> · {identitySummary(identity).state}</p>}
+    {result && <p className="mt-3 text-sm text-slate-300">{result.candidate ? <>{result.candidate.display_name}: <strong>{label(result.result)}</strong> · similarity {result.similarity} · {result.advisory}</> : <>Driver monitoring: {identitySummary(result).state} · advisory only.</>}</p>}
   </section>;
 }
 function App() {
@@ -137,13 +139,13 @@ function App() {
         <Camera title="Driver camera" subtitle="Laptop webcam · Identity verification" data={state?.cameras?.driver} live={live}/>
         <Camera title="Cabin camera" subtitle="Android camera · Instructor hand monitoring" data={state?.cameras?.cabin} live={live}/>
       </section>
-      <Candidates run={run} disabled={readOnly}/>
+      <Candidates run={run} disabled={readOnly} identity={state?.identity} onIdentity={identity => accept({...state, identity})}/>
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_2fr]">
         <div className="space-y-4">
           <section className="panel">
             <h2 className="font-semibold">Session signals</h2>
             <dl className="mt-3 space-y-3 text-sm">
-              <div className="flex flex-wrap justify-between gap-2"><dt>Candidate identity</dt><dd><Badge>{label(state?.identity || 'Not available')}</Badge></dd></div>
+              <div><dt>Candidate identity</dt><dd className="mt-1 space-y-1"><Badge tone={state?.identity?.confirmed ? 'good' : state?.identity?.state === 'mismatch' ? 'bad' : 'warn'}>{identitySummary(state?.identity).state}</Badge><p className="text-xs text-slate-400">{identitySummary(state?.identity).confirmed} · similarity {identitySummary(state?.identity).similarity} · observations {identitySummary(state?.identity).consecutive}/{identitySummary(state?.identity).required || '—'}</p></dd></div>
               <div className="flex flex-wrap justify-between gap-2"><dt>Liveness</dt><dd><Badge tone="warn">{label(state?.liveness?.state || 'Not started')}</Badge></dd></div>
               <div className="flex flex-wrap justify-between gap-2"><dt>Instructor hand alerts</dt><dd><Badge>{state?.cameras?.cabin?.intervention_status ? label(state.cameras.cabin.intervention_status) : 'Not enabled'}</Badge></dd></div>
             </dl>

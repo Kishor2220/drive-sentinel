@@ -8,12 +8,14 @@ A local examiner dashboard for **stationary mock driving tests**. Milestone 2 ad
 2. Run `Test-Path .\requirements.txt`. It must say **True**. If it says **False** and you see a `drive-sentinel` subfolder, run `Set-Location .\drive-sentinel` and check again.
 3. Follow [Windows camera setup](docs/WINDOWS_M2.md) to install dependencies, choose USB or private Wi-Fi for the Android phone, and open **http://127.0.0.1:8000**. The ZIP contains the built dashboard, so you don't need Node.js to run it.
 
-## What this milestone adds
+## What this prototype includes
 
 - Independent camera acquisition for the laptop webcam and an Android camera supplied as a USB webcam or private Wi-Fi MJPEG stream. Both display in the same dashboard. A missing feed shows its status, not a substitute image.
 - The server records when OpenCV receives each frame, using the same host clock as the pedal events. The camera sensor's original frame time and physical uncertainty are **unknown unless supported by actual measurement**. The displayed backend-receipt-to-browser-decode metric is not physical sensor latency.
 - During a running session, press Brake or Clutch and select the resulting timeline event to inspect available camera frames. Receipt-time evidence is approximate, not proof of simultaneous capture. Check the historical report after ending the session.
-- Streams and evidence are local. The prototype does not perform identity or hand recognition and does not issue pass/fail decisions.
+- Streams, biometric templates, evidence and audit records remain local. A consenting candidate can be selected for advisory one-to-one driver monitoring. The dashboard shows the current identity state, similarity, consecutive observations, and confirmation gate; it never makes a pass/fail decision.
+- Changing the selected candidate, deleting that candidate, or losing a fresh driver-camera frame clears any prior identity confirmation. Identity state transitions during a running session are recorded once in its signed audit timeline, rather than once per camera frame.
+- Camera, face-model, liveness, and hand-intervention behavior remains advisory. This software has **not** passed physical camera or facial-authentication validation; perform the checklist in the Windows documentation before relying on it in a demonstration.
 
 ## Milestone 1 still works
 
