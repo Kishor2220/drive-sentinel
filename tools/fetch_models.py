@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -25,7 +26,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def fetch(manifest: Path, cache: Path) -> list[Path]:
+def fetch(manifest: Path, cache: Path, retries: int = 3) -> list[Path]:
     entries = json.loads(manifest.read_text(encoding="utf-8")).get("models", [])
     if not isinstance(entries, list):
         raise ValueError("manifest models must be a list")
@@ -42,13 +43,25 @@ def fetch(manifest: Path, cache: Path) -> list[Path]:
             ready.append(target)
             continue
         temporary = target.with_suffix(target.suffix + ".part")
-        with urlopen(item["url"], timeout=30) as response, temporary.open("wb") as output:
-            while block := response.read(1024 * 1024):
-                output.write(block)
-        if sha256_file(temporary) != expected:
+        failure = None
+        for attempt in range(max(1, retries)):
             temporary.unlink(missing_ok=True)
-            raise ValueError(f"checksum mismatch for {item['name']}")
-        temporary.replace(target)
+            try:
+                with urlopen(item["url"], timeout=30) as response, temporary.open("xb") as output:
+                    while block := response.read(1024 * 1024):
+                        output.write(block)
+                if sha256_file(temporary) != expected:
+                    raise ValueError(f"checksum mismatch for {item['name']}")
+                temporary.replace(target)  # Atomic promotion only after verification.
+                failure = None
+                break
+            except Exception as exc:
+                failure = exc
+                temporary.unlink(missing_ok=True)
+                if attempt + 1 < max(1, retries):
+                    time.sleep(.5 * (attempt + 1))
+        if failure is not None:
+            raise RuntimeError(f"unable to fetch verified model {item['name']}") from failure
         ready.append(target)
     return ready
 

@@ -1,4 +1,5 @@
 import json
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.identity import Observation, VerificationTracker
 from backend.store import Store, canonical, digest
+from tools.fetch_models import fetch
 
 
 class FoundationTests(unittest.TestCase):
@@ -51,6 +53,19 @@ class FoundationTests(unittest.TestCase):
         for item in manifest["models"]:
             self.assertEqual(len(item["sha256"]), 64)
             self.assertTrue(item["url"].startswith("https://huggingface.co/opencv/"))
+
+    def test_model_fetch_promotes_only_verified_complete_file(self):
+        root = Path(self.temp.name)
+        source = root / "source.onnx"
+        source.write_bytes(b"synthetic-model")
+        manifest = root / "manifest.json"
+        manifest.write_text(json.dumps({"models":[{"name":"model","version":"1","license":"Apache-2.0","url":source.as_uri(),"sha256":hashlib.sha256(source.read_bytes()).hexdigest()}]}))
+        cache = root / "cache"
+        (cache).mkdir()
+        (cache / "model-1.part").write_bytes(b"incomplete")
+        self.assertEqual(fetch(manifest, cache), [cache / "model-1"])
+        self.assertEqual((cache / "model-1").read_bytes(), b"synthetic-model")
+        self.assertFalse((cache / "model-1.part").exists())
 
     def test_continuous_identity_requires_consecutive_confirmation(self):
         tracker = VerificationTracker(3)
