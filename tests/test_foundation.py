@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.identity import ContinuousIdentity, Observation, VerificationTracker
 from backend.landmarks import MediaPipeTasks
+from backend.liveness import LivenessChallenge
 from backend.store import Store, canonical, digest
 from tools.fetch_models import fetch
 
@@ -97,6 +98,15 @@ class FoundationTests(unittest.TestCase):
         tasks = MediaPipeTasks()
         self.assertEqual(tasks.face_model.name, "face_landmarker-1")
         self.assertEqual(tasks.hand_model.name, "hand_landmarker-1")
+
+    def test_liveness_requires_landmark_response(self):
+        check = LivenessChallenge(); check.challenge = "blink"; check.started = __import__("time").monotonic()
+        point = lambda x, y: type("P", (), {"x":x,"y":y})()
+        points = [point(.5,.5) for _ in range(400)]
+        points[159], points[145], points[386], points[374] = point(.5,.6), point(.5,.4), point(.5,.6), point(.5,.4)
+        check.observe(points)
+        points[159], points[145], points[386], points[374] = point(.5,.51), point(.5,.49), point(.5,.51), point(.5,.49)
+        self.assertTrue(check.observe(points)["passed"])
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
