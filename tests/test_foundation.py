@@ -12,6 +12,7 @@ from backend.app import create_app
 from backend.identity import ContinuousIdentity, Observation, VerificationTracker
 from backend.landmarks import MediaPipeTasks
 from backend.liveness import LivenessChallenge
+from backend.intervention import ZoneMonitor
 from backend.store import Store, canonical, digest
 from tools.fetch_models import fetch
 
@@ -107,6 +108,14 @@ class FoundationTests(unittest.TestCase):
         check.observe(points)
         points[159], points[145], points[386], points[374] = point(.5,.51), point(.5,.49), point(.5,.51), point(.5,.49)
         self.assertTrue(check.observe(points)["passed"])
+
+    def test_cabin_zone_requires_consecutive_hand_frames(self):
+        zone = ZoneMonitor(confirmations=2)
+        hand = [type("P", (), {"x":.5,"y":.5})()]
+        self.assertEqual(zone.observe([hand])["state"], "clear")
+        result = zone.observe([hand])
+        self.assertEqual(result["state"], "suspected_intrusion")
+        self.assertEqual(result["ownership"], "uncertain")
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

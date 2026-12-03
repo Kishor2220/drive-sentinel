@@ -16,6 +16,7 @@ from .evidence import Evidence
 from .identity import ContinuousIdentity, IdentityError, OpenCVIdentity
 from .landmarks import LandmarkError, MediaPipeTasks
 from .liveness import LivenessChallenge
+from .intervention import ZoneMonitor
 from .store import Conflict, Store
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
@@ -56,6 +57,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.landmarks = MediaPipeTasks()
             app.state.liveness = LivenessChallenge()
             app.state.liveness_status = {"state":"not_started", "advisory":True}
+            app.state.intervention = ZoneMonitor()
+            app.state.intervention_status = {"state":"not_configured", "advisory":True}
             def on_frame(frame):
                 evidence.record(frame)
                 app.state.identity_monitor.observe_frame(frame)
@@ -66,6 +69,12 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                             app.state.liveness_status = app.state.liveness.observe(result.face_landmarks[0])
                     except LandmarkError as exc:
                         app.state.liveness_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
+                if frame.camera == "cabin":
+                    try:
+                        result = app.state.landmarks.hands(frame.jpeg, frame.received_ns // 1_000_000)
+                        app.state.intervention_status = app.state.intervention.observe(result.hand_landmarks)
+                    except LandmarkError as exc:
+                        app.state.intervention_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
             cameras.start(on_frame)
 
             async def flush_loop():
@@ -110,6 +119,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
         state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
         state["identity"] = app.state.identity_monitor.status
         state["liveness"] = app.state.liveness_status
+        state["intervention"] = app.state.intervention_status
         return state
 
     @app.get("/api/state")
