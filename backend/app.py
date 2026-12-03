@@ -17,6 +17,7 @@ from .identity import ContinuousIdentity, IdentityError, OpenCVIdentity
 from .landmarks import LandmarkError, MediaPipeTasks
 from .liveness import LivenessChallenge
 from .intervention import ZoneMonitor
+from .pedals import PedalAdapter
 from .store import Conflict, Store
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
@@ -59,6 +60,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.liveness_status = {"state":"not_started", "advisory":True}
             app.state.intervention = ZoneMonitor()
             app.state.intervention_status = {"state":"not_configured", "advisory":True}
+            app.state.last_pedal_state = None
+            app.state.pedal_adapter = PedalAdapter(lambda pedal, pressed, source, now: setattr(app.state, "last_pedal_state", evidence.pedal(pedal, pressed, source, now)))
             def on_frame(frame):
                 evidence.record(frame)
                 app.state.identity_monitor.observe_frame(frame)
@@ -206,6 +209,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     async def transition(action: Literal["start","pause","resume","end"]):
         try:
             current = app.state.evidence.action(action)
+            app.state.pedal_adapter.states = dict(current["pedals"])
             changed()
             return snapshot(current)
         except Conflict as exc:
@@ -214,7 +218,11 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     @app.post("/api/pedal")
     async def pedal(body: Pedal):
         try:
-            current = app.state.evidence.pedal(body.pedal, body.pressed)
+            active = app.state.store.current()
+            if not active or active["status"] != "running":
+                app.state.evidence.pedal(body.pedal, body.pressed)
+            accepted = app.state.pedal_adapter.submit(body.pedal, body.pressed)
+            current = app.state.last_pedal_state if accepted else snapshot()
             changed()
             return snapshot(current)
         except Conflict as exc:

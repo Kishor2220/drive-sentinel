@@ -83,13 +83,13 @@ class Evidence:
                     frames.clear()
             return result
 
-    def pedal(self, key, pressed):
+    def pedal(self, key, pressed, source="simulated", occurred_ns=None):
         with self.lock:
             if len(self.pending) >= 128:
                 raise Conflict("Too many pending evidence events; retry shortly.")
-            now = self.clock()
+            now = self.clock() if occurred_ns is None else occurred_ns
             request_id = uuid4().hex
-            state = self.store.pedal(key, pressed, occurred_ns=now, evidence_request=request_id)
+            state = self.store.pedal(key, pressed, occurred_ns=now, evidence_request=request_id, source=source)
             last = state["events"][-1]
             if self.segment and last.get("kind") in ("pedal_pressed","pedal_released") and last.get("payload",{}).get("evidence_request") == request_id:
                 self.pending[last["seq"]] = (now, self.segment)

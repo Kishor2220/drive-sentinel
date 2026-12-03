@@ -13,6 +13,7 @@ from backend.identity import ContinuousIdentity, Observation, VerificationTracke
 from backend.landmarks import MediaPipeTasks
 from backend.liveness import LivenessChallenge
 from backend.intervention import ZoneMonitor
+from backend.pedals import PedalAdapter
 from backend.store import Store, canonical, digest
 from tools.fetch_models import fetch
 
@@ -116,6 +117,16 @@ class FoundationTests(unittest.TestCase):
         result = zone.observe([hand])
         self.assertEqual(result["state"], "suspected_intrusion")
         self.assertEqual(result["ownership"], "uncertain")
+
+    def test_pedal_adapter_debounces_and_preserves_simulated_source(self):
+        seen, now = [], [1_000_000_000]
+        adapter = PedalAdapter(lambda *event: seen.append(event), debounce_ms=80, clock=lambda:now[0])
+        self.assertTrue(adapter.submit("brake", True))
+        now[0] += 20_000_000
+        self.assertFalse(adapter.submit("brake", False))
+        now[0] += 100_000_000
+        self.assertTrue(adapter.submit("brake", False))
+        self.assertEqual([event[2] for event in seen], ["simulated", "simulated"])
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

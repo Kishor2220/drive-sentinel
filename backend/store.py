@@ -195,13 +195,13 @@ class Store:
                     self.pedals = dict(brake=False,clutch=False)
             return self.state()
 
-    def pedal(self, pedal, pressed, occurred_ns=None, evidence_request=None):
+    def pedal(self, pedal, pressed, occurred_ns=None, evidence_request=None, source="simulated"):
         with self.lock:
             row = self.current()
             if not row or row["status"] != "running":
                 raise Conflict("Start or resume a session before sending a simulated pedal event.")
             if pressed != self.pedals[pedal]:
-                payload = {"source":"simulated","pedal":pedal,"pressed":pressed}
+                payload = {"source":source,"pedal":pedal,"pressed":pressed}
                 if evidence_request is not None:
                     payload["evidence_request"] = evidence_request
                 with self.db:
