@@ -10,7 +10,7 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 
 ## Active
 
-- [ ] M4 continuous driver identity: selected candidate, bounded frame sampling, smoothing, persisted advisory events and dashboard status.
+- [ ] M4 continuous driver identity: selected candidate, bounded frame sampling, smoothing, persisted advisory events and dashboard status. End-to-end camera-hub regression remains.
 
 ## Queued
 
