@@ -88,6 +88,8 @@ class FoundationTests(unittest.TestCase):
         status = monitor.observe_frame(frame)
         self.assertEqual(status["state"], "matched")
         self.assertTrue(status["advisory"])
+        event = store.db.execute("SELECT state,confirmed FROM identity_events").fetchone()
+        self.assertEqual((event["state"], event["confirmed"]), ("matched", 1))
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

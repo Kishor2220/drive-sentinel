@@ -129,4 +129,5 @@ class ContinuousIdentity:
             self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "advisory":True}
         except IdentityError as exc:
             self.status = self.tracker.record("uncertain") | {"candidate_id":self.candidate_id, "detail":str(exc), "advisory":True}
+        self.store.record_identity(self.candidate_id, self.status)
         return self.status

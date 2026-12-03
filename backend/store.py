@@ -76,6 +76,10 @@ class Store:
           id TEXT PRIMARY KEY, candidate_id TEXT REFERENCES candidates(id), at TEXT NOT NULL,
           result TEXT NOT NULL, similarity REAL, detail TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS identity_events (
+          id TEXT PRIMARY KEY, candidate_id TEXT REFERENCES candidates(id), at TEXT NOT NULL,
+          state TEXT NOT NULL, similarity REAL, confirmed INTEGER NOT NULL, detail TEXT NOT NULL
+        );
         """)
         self.anchor = None
         self.pedals = dict(brake=False, clutch=False)
@@ -129,6 +133,12 @@ class Store:
             self.db.execute("DELETE FROM face_embeddings WHERE candidate_id=?", (candidate_id,))
         if not result.rowcount:
             raise KeyError(candidate_id)
+
+    def record_identity(self, candidate_id, status):
+        detail = {key:value for key, value in status.items() if key not in {"candidate_id", "state", "similarity", "confirmed"}}
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO identity_events VALUES(?,?,?,?,?,?,?)", (str(uuid4()), candidate_id, utc(), status["state"],
+                            status.get("similarity"), int(bool(status.get("confirmed"))), canonical(detail).decode()))
 
     def elapsed(self, row, now=None):
         if row["status"] == "running" and self.anchor is not None:
