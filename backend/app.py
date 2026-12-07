@@ -13,6 +13,7 @@ from pydantic import BaseModel, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cameras import CameraHub
+from .cameras import parse_source
 from .evidence import Evidence
 from .identity import ContinuousIdentity, IdentityError, OpenCVIdentity
 from .landmarks import LandmarkError, MediaPipeTasks
@@ -21,6 +22,7 @@ from .intervention import ZoneMonitor
 from .pedals import PedalAdapter
 from .postgres_sync import PostgresSync, SyncRejected, SyncUnavailable
 from .store import Conflict, Store
+from .reports import pdf_report
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
 
@@ -38,6 +40,10 @@ class CandidateEnrollment(BaseModel):
 
 class CandidateProbe(BaseModel):
     image_base64: str
+
+class CameraConfiguration(BaseModel):
+    driver: str = "off"
+    cabin: str = "off"
 
 
 def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, identity_engine=None):
@@ -151,6 +157,31 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     @app.get("/api/candidates")
     async def candidates():
         return {"candidates": app.state.store.candidates()}
+
+    @app.get("/api/history")
+    async def history(query: str = "", status: str = ""):
+        if status and status not in {"running", "paused", "ended"}: raise HTTPException(422, "Unknown session status filter.")
+        return {"sessions": app.state.store.history(query, status)}
+
+    @app.get("/api/health")
+    async def health():
+        db_path = folder / "sessions.sqlite3"
+        return {"status":"ok", "advisory":True, "websocket_clients":len(listeners), "cameras":app.state.cameras.state(),
+                "models":{"face":app.state.landmarks.face_model.is_file(), "hand":app.state.landmarks.hand_model.is_file()},
+                "database":{"available":db_path.exists(), "bytes":db_path.stat().st_size if db_path.exists() else 0},
+                "storage":{"runtime_bytes":sum(path.stat().st_size for path in folder.glob("*") if path.is_file())},
+                "synchronization":{"configured":bool(os.environ.get("DRIVE_SENTINEL_POSTGRES_DSN")), "driver_available":__import__("importlib").util.find_spec("psycopg") is not None}}
+
+    @app.post("/api/cameras/config")
+    async def configure_cameras(body: CameraConfiguration):
+        try:
+            driver, cabin = parse_source(body.driver), parse_source(body.cabin)
+            if driver is not None and driver == cabin: raise ValueError("Driver and cabin sources must be different.")
+            if not hasattr(app.state.cameras, "reconfigure"): raise Conflict("Camera configuration is unavailable for this test adapter.")
+            app.state.cameras.reconfigure(driver, cabin)
+            changed(); return {"configured":True, "cameras":app.state.cameras.state()}
+        except ValueError as exc: raise HTTPException(422, str(exc)) from exc
+        except Conflict as exc: raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/identity/select/{candidate_id}")
     async def select_identity_candidate(candidate_id: str):
@@ -266,6 +297,12 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             return JSONResponse(report_data, headers={"Content-Disposition":f'attachment; filename="drive-sentinel-{session_id}.json"'})
         except KeyError as exc:
             raise HTTPException(404, "Session not found.") from exc
+
+    @app.get("/api/report/{session_id}/download.pdf")
+    async def download_pdf(session_id: str):
+        try:
+            return Response(pdf_report(app.state.store.report(session_id)), media_type="application/pdf", headers={"Content-Disposition":f'attachment; filename="drive-sentinel-{session_id}.pdf"'})
+        except KeyError as exc: raise HTTPException(404, "Session not found.") from exc
 
     @app.post("/api/report/{session_id}/sync")
     async def sync_report(session_id: str):

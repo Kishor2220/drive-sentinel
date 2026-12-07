@@ -272,6 +272,16 @@ class CameraHub:
                 slot.latest = None
                 slot.status = "disabled" if slot.source is None else "disconnected"
 
+    def reconfigure(self, driver: int | str | None, cabin: int | str | None) -> None:
+        """Safely replace local camera sources and restart bounded workers."""
+        if driver is not None and driver == cabin:
+            raise ValueError("Driver and cabin sources must be different.")
+        callback = self._on_frame
+        self.stop()
+        with self._lock:
+            self._slots = {"driver": _Slot("driver", driver), "cabin": _Slot("cabin", cabin)}
+        self.start(callback)
+
     def _monitor(self, slot: _Slot) -> None:
         attempt = 0
         while not self._stop.is_set():

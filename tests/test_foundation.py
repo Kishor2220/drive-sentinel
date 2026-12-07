@@ -300,11 +300,16 @@ class FoundationTests(unittest.TestCase):
             export = client.get("/api/report/"+current["id"]+"/download.json")
             self.assertEqual(export.status_code, 200)
             self.assertEqual(export.json()["session"]["id"], current["id"])
+            pdf = client.get("/api/report/"+current["id"]+"/download.pdf")
+            self.assertEqual((pdf.status_code, pdf.headers["content-type"], pdf.content[:5]), (200, "application/pdf", b"%PDF-"))
             self.assertEqual(client.post("/api/report/"+current["id"]+"/sync").status_code, 503)
             self.assertTrue(report["integrity"]["valid"])
             self.assertTrue(report["integrity"]["signature_valid"])
             self.assertEqual(report["simulated_pedal_presses"],1)
             self.assertEqual(client.get("/api/state").json()["history"][0]["id"], current["id"])
+            self.assertEqual(client.get("/api/history", params={"query":current["id"][:8], "status":"ended"}).json()["sessions"][0]["id"], current["id"])
+            health = client.get("/api/health").json()
+            self.assertTrue(health["database"]["available"])
         with TestClient(create_app(self.temp.name, serve_ui=False)) as again:
             self.assertTrue(again.get("/api/integrity/"+current["id"]).json()["valid"])
 

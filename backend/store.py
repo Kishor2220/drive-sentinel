@@ -104,6 +104,17 @@ class Store:
         rows = self.db.execute("SELECT id,display_name,consented_at,created_at FROM candidates WHERE deleted_at IS NULL ORDER BY created_at DESC").fetchall()
         return [{**dict(row), "enrollment_samples": self.db.execute("SELECT count(*) FROM face_embeddings WHERE candidate_id=?", (row["id"],)).fetchone()[0]} for row in rows]
 
+    def history(self, query="", status=""):
+        query = str(query or "").strip().casefold()
+        rows = self.db.execute("SELECT * FROM sessions ORDER BY rowid DESC LIMIT 100").fetchall()
+        result = []
+        for row in rows:
+            names = [rec[0] for rec in self.db.execute("SELECT DISTINCT c.display_name FROM identity_events i JOIN candidates c ON c.id=i.candidate_id WHERE i.session_id=?", (row["id"],))]
+            item = self.summary(row) | {"candidates": names}
+            haystack = " ".join([item["id"], item["status"], *names]).casefold()
+            if (not status or item["status"] == status) and (not query or query in haystack): result.append(item)
+        return result
+
     def register_candidate(self, display_name, consent, observation):
         if not isinstance(display_name, str) or not (1 <= len(display_name.strip()) <= 120):
             raise Conflict("Candidate name must contain 1 to 120 characters.")
@@ -372,7 +383,7 @@ class Store:
             media = self.evidence_integrity(id,events)
             integrity = {"valid":bool(chain and media and (signed if ended else signed is None)),
                          "events_checked":len(records), "signature_valid":signed, "evidence_valid":media}
-            identity = [dict(rec) for rec in self.db.execute("SELECT at,state,similarity,confirmed,detail FROM identity_events WHERE session_id=? ORDER BY at", (id,))]
+            identity = [dict(rec) for rec in self.db.execute("SELECT i.at,i.state,i.similarity,i.confirmed,i.detail,c.display_name FROM identity_events i LEFT JOIN candidates c ON c.id=i.candidate_id WHERE i.session_id=? ORDER BY i.at", (id,))]
             return {"session":self.summary(row), "events":self.attach_evidence(events,row), "integrity":integrity,
                     "identity_observations":identity,
                     "outcome":"Examiner review only; no automated pass or fail.",

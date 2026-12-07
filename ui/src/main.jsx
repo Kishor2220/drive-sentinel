@@ -78,12 +78,22 @@ function Candidates({run, disabled, identity, onIdentity}) {
     {result && <p className="mt-3 text-sm text-slate-300">{result.candidate ? <>{result.candidate.display_name}: <strong>{label(result.result)}</strong> · similarity {result.similarity} · {result.advisory}</> : <>Driver monitoring: {identitySummary(result).state} · advisory only.</>}</p>}
   </section>;
 }
+function CameraSetup({run, disabled}) {
+  const [driver, setDriver] = useState('0'), [cabin, setCabin] = useState('off'), [message, setMessage] = useState('');
+  const apply = () => run(async () => { const result = await request('/api/cameras/config', {driver, cabin}); setMessage(result.configured ? 'Sources accepted. Connecting locally…' : 'Configuration was not applied.'); });
+  return <section className="panel"><h2 className="font-semibold">Camera configuration</h2><p className="mt-1 text-sm text-slate-400">Use a webcam index, Off, or a private-LAN HTTP MJPEG URL without credentials. Sources are validated locally.</p><div className="mt-3 grid gap-2 sm:grid-cols-2"><input className="btn text-left" value={driver} aria-label="Driver camera source" onChange={e => setDriver(e.target.value)}/><input className="btn text-left" value={cabin} aria-label="Cabin camera source" onChange={e => setCabin(e.target.value)}/></div><button className="btn mt-3" disabled={disabled} onClick={apply}>Apply and reconnect cameras</button>{message && <p className="mt-2 text-sm text-cyan-200">{message}</p>}</section>;
+}
+function Health({run, disabled}) {
+  const [value, setValue] = useState(null);
+  return <section className="panel"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">System health</h2><p className="mt-1 text-sm text-slate-400">Local diagnostics only; credentials are never displayed.</p></div><button className="btn" disabled={disabled} onClick={() => run(async () => setValue(await request('/api/health')))}>Refresh health</button></div>{value && <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2"><p>Database: <strong>{value.database.available ? 'available' : 'unavailable'}</strong></p><p>Models: <strong>{value.models.face && value.models.hand ? 'available' : 'missing'}</strong></p><p>WebSocket clients: {value.websocket_clients}</p><p>PostgreSQL: {value.synchronization.configured ? 'configured locally' : 'not configured'}</p></div>}</section>;
+}
 function App() {
   const {state, connection, accept} = useLive();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
   const [integrity, setIntegrity] = useState(null);
+  const [historyItems, setHistoryItems] = useState(null), [historyQuery, setHistoryQuery] = useState(''), [historyStatus, setHistoryStatus] = useState('');
   const session = state?.session;
   const running = session?.status === 'running';
   const paused = session?.status === 'paused';
@@ -107,6 +117,7 @@ function App() {
   const history = id => run(async () => {
     setReport(await request('/api/report/' + encodeURIComponent(id)));
   });
+  const searchHistory = () => run(async () => setHistoryItems((await request('/api/history?query='+encodeURIComponent(historyQuery)+'&status='+encodeURIComponent(historyStatus))).sessions));
   const verify = id => run(async () => {
     const value = await request('/api/integrity/' + encodeURIComponent(id));
     setIntegrity({id, value, lastSeq: state?.events?.at(-1)?.seq});
@@ -141,6 +152,7 @@ function App() {
         <Camera title="Driver camera" subtitle="Laptop webcam · Identity verification" data={state?.cameras?.driver} live={live}/>
         <Camera title="Cabin camera" subtitle="Android camera · Instructor hand monitoring" data={state?.cameras?.cabin} live={live}/>
       </section>
+      <CameraSetup run={run} disabled={readOnly}/>
       <Candidates run={run} disabled={readOnly} identity={state?.identity} onIdentity={identity => accept({...state, identity})}/>
       <div className="grid items-start gap-4 lg:grid-cols-[1fr_2fr]">
         <div className="space-y-4">
@@ -169,20 +181,23 @@ function App() {
             <button className="btn mt-3" disabled={!session || readOnly} onClick={() => verify(session.id)}>Check integrity</button>
             <Integrity value={shownIntegrity}/>
           </section>
+          <Health run={run} disabled={readOnly}/>
         </div>
         <Timeline key={session?.id || 'initial'} events={state?.events} clockAt={state?.clock_at}/>
       </div>
       <section className="panel">
         <h2 className="font-semibold">Session history & reports</h2>
         <p className="mt-1 text-sm text-slate-400">Examiner review only. The prototype does not issue pass or fail decisions.</p>
+        <div className="mt-3 flex flex-wrap gap-2"><input className="btn text-left" value={historyQuery} onChange={e => setHistoryQuery(e.target.value)} placeholder="Search candidate or session"/><select className="btn" value={historyStatus} onChange={e => setHistoryStatus(e.target.value)}><option value="">All states</option><option value="ended">Ended</option><option value="running">Running</option><option value="paused">Paused</option></select><button className="btn" disabled={readOnly} onClick={searchHistory}>Filter history</button></div>
         <div className="mt-3 flex flex-wrap gap-2">
-          {state?.history?.length ? state.history.map(item => <button key={item.id} className="btn" disabled={readOnly} onClick={() => history(item.id)}>{idText(item.id)} · {label(item.status)} · {elapsed(item.elapsed_ms)}</button>) :
+          {(historyItems || state?.history)?.length ? (historyItems || state.history).map(item => <button key={item.id} className="btn" disabled={readOnly} onClick={() => history(item.id)}>{item.candidates?.length ? item.candidates.join(', ')+' · ' : ''}{idText(item.id)} · {label(item.status)} · {elapsed(item.elapsed_ms)}</button>) :
             <p className="text-sm text-slate-400">No recorded sessions yet.</p>}
         </div>
         {report && <article className="mt-4 rounded-xl border border-slate-800 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Report: {idText(report.session?.id)}</h3><button className="btn" onClick={() => setReport(null)}>Close report</button></div>
           <p className="mt-1 text-sm text-slate-400">Started: {localTime(report.session?.started_at)} · Duration: {elapsed(report.session?.elapsed_ms)}{Number.isInteger(report.simulated_pedal_presses) ? ` · Simulated pedal presses: ${report.simulated_pedal_presses}` : ""}</p>
           <Integrity value={report.integrity}/>
+          <div className="mt-3 flex flex-wrap gap-2"><a className="btn" href={'/api/report/'+encodeURIComponent(report.session.id)+'/download.json'}>Download JSON</a><a className="btn" href={'/api/report/'+encodeURIComponent(report.session.id)+'/download.pdf'}>Download PDF</a></div>
           <div className="mt-3"><Timeline key={report.session?.id} events={report.events}/></div>
         </article>}
       </section>

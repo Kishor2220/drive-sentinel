@@ -49,7 +49,7 @@ Run automated tests from this folder with `.\.venv\Scripts\python.exe -m unittes
 
 Use a stationary mock setup and obtain everyone's consent before starting the server, which can start capture before a session begins. Local runtime files are under `.runtime/` by default and ignored by Git. Keep ledgers, signing keys, and retained camera evidence out of Git, cloud sync, and shared folders. The application is **tamper-evident, not tamper-proof**. Control of the signing key or deletion of the entire database is outside its local integrity guarantee.
 
-See [Milestone 2 architecture](docs/ARCHITECTURE_M2.md), [Milestone 1 architecture](docs/ARCHITECTURE.md) and [roadmap](docs/ROADMAP.md).
+See the [user manual](docs/USER_MANUAL.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [architecture](docs/ARCHITECTURE.md), [acceptance report](docs/ACCEPTANCE_REPORT.md), and [hardware checklist](docs/HARDWARE_VALIDATION.md).
 
 ## Start a private GitHub repository (optional)
 
