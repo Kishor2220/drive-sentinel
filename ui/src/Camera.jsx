@@ -1,4 +1,5 @@
 import React, {useState} from 'react';
+import {Expand, X} from 'lucide-react';
 import {localTime, mediaPath} from './api.js';
 import {basisLabel, CAMERAS, ms} from './camera.js';
 import {useJpeg} from './useJpeg.js';
@@ -6,6 +7,7 @@ import {useJpeg} from './useJpeg.js';
 const label = (value) => String(value || '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 
 export function Camera({title, subtitle, data, live}) {
+  const [fullscreen, setFullscreen] = useState(false);
   const url = live && data?.status === 'connected' ? mediaPath(data.url) : null;
   const frame = useJpeg(url);
   const state = !live ? 'Status unavailable' : frame?.image ? 'Connected' :
@@ -15,21 +17,21 @@ export function Camera({title, subtitle, data, live}) {
   return <section className="panel min-w-0" aria-label={title}>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div><h2 className="font-semibold">{title}</h2><p className="text-sm text-slate-400">{subtitle}</p></div>
-      <span role="status" className={'pill '+(available ? 'border-emerald-800 bg-emerald-950/50 text-emerald-200' : 'text-slate-300')}>{state}</span>
+      <div className="flex items-center gap-2"><span role="status" className={'pill '+(available ? 'border-emerald-800 bg-emerald-950/50 text-emerald-200' : 'text-slate-300')}>{state}</span><button className="icon-btn" aria-label={'Fullscreen '+title} disabled={!available} onClick={() => setFullscreen(true)}><Expand size={15}/></button></div>
     </div>
     <div className="feed-grid aspect-video overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
       {available ? <img src={frame.image} alt={title + ' live feed'} className="h-full w-full object-contain"/> :
-        <div className="grid h-full place-content-center px-4 text-center text-sm text-slate-400">No live image available</div>}
+        <div className="grid h-full place-content-center px-4 text-center text-sm text-slate-400">{data?.status === 'disabled' ? 'Camera is disabled. Configure a local source in Settings.' : 'No live image available'}</div>}
     </div>
-    <dl className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs text-slate-400">
+    <details className="mt-3 text-xs text-slate-400"><summary className="cursor-pointer text-slate-300">Technical timestamps and calibration</summary><dl className="mt-3 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-2">
       <dt>Timestamp basis</dt><dd className="text-slate-200">{available ? basisLabel(data?.time_basis) : 'Not measured'}</dd>
       <dt>Displayed JPEG receipt</dt><dd className="text-slate-200">{available && frame.receipt != null ? localTime(frame.receipt, true) : 'Not measured'}</dd>
       <dt>Latest status capture estimate</dt><dd className="text-slate-200">{available && data?.capture_at ? localTime(data.capture_at, true) : 'Not measured'}</dd>
       <dt>Latest status capture uncertainty</dt><dd className="text-slate-200">{available ? ms(data?.uncertainty_ms) : 'Not measured'}</dd>
       <dt>Calibrated cue-to-receipt delay</dt><dd className="text-slate-200">{available ? ms(data?.delay_ms) : 'Not measured'}</dd>
       <dt title="Clock on the same laptop, from backend receipt to browser decode; not camera or network acquisition latency">Receipt to browser decode</dt><dd className="text-slate-200">{available ? ms(frame.age) : 'Not measured'}</dd>
-    </dl>
-    <p className="mt-3 text-xs text-slate-400">Capture estimates come from the latest status snapshot. Receipt-to-decode is measured on the dashboard laptop and is not camera capture latency.</p>
+    </dl><p className="mt-3">Capture estimates come from the latest status snapshot. Receipt-to-decode is measured on the dashboard laptop and is not camera capture latency.</p></details>
+    {fullscreen && <div className="modal-backdrop"><div className="camera-fullscreen fixed inset-4 z-50 grid place-items-center rounded-xl border border-slate-700 bg-slate-950 p-4 shadow-2xl"><button className="icon-btn absolute right-5 top-5" aria-label="Close fullscreen" onClick={() => setFullscreen(false)}><X size={18}/></button><img className="max-h-full max-w-full object-contain" src={frame.image} alt={title+' fullscreen live feed'}/></div></div>}
   </section>;
 }
 

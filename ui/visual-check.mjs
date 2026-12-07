@@ -1,0 +1,24 @@
+import {chromium} from '@playwright/test';
+import {mkdir} from 'node:fs/promises';
+
+const base = process.env.DRIVE_SENTINEL_TEST_URL || 'http://127.0.0.1:8000';
+const browser = await chromium.launch({executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const dir = '../.test-tmp/ui-screenshots';
+await mkdir(dir, {recursive: true});
+for (const viewport of [{width:1366,height:768},{width:1920,height:1080}]) {
+  const page = await browser.newPage({viewport});
+  const errors = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.goto(base, {waitUntil:'networkidle'});
+  for (const name of ['Overview','Live Monitoring','Candidates','Test Sessions','Evidence & Alerts','Reports','System Health','Settings']) {
+    await page.getByRole('button', {name, exact:true}).click();
+    await page.waitForTimeout(150);
+    await page.screenshot({path:`${dir}/${viewport.width}-${name.replaceAll(' ','-').replaceAll('&','and')}.png`, fullPage:false});
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+    if (overflow) throw new Error(`Horizontal overflow on ${name} at ${viewport.width}px`);
+  }
+  if (errors.length) throw new Error(errors.join('\n'));
+  await page.close();
+}
+await browser.close();
+console.log('Visual inspection screenshots written to .test-tmp/ui-screenshots');

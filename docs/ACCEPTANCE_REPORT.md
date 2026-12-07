@@ -18,7 +18,7 @@ The current local regression suite contains 40 Python tests and 12 frontend test
 
 Not completed in this repository: real webcam/Android streams, participant biometric enrollment/authentication, real blink/head-turn responses, cabin intrusion behavior, optical latency measurement, and PostgreSQL connectivity with a user-controlled DSN. These checks require the target equipment, explicit consent where applicable, and/or credentials. See `HARDWARE_VALIDATION.md` and `WINDOWS_M2.md`.
 
-Browser-based visual inspection at 1366x768 and 1920x1080 was not run in this environment because Playwright is not installed. The responsive production build should be inspected on the target Windows machine before demonstration.
+Browser-based visual inspection was performed with Playwright driving the locally installed Microsoft Edge at 1366x768 and 1920x1080. All eight dashboard pages loaded without page errors or horizontal overflow; review screenshots are generated under the ignored `.test-tmp/ui-screenshots/` directory. This is a software layout check only, not validation of physical cameras or detections.
 
 ## Limitations
 
