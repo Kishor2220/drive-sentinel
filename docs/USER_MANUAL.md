@@ -8,6 +8,8 @@ Run `./setup.ps1` once, then `./start.ps1` from PowerShell and open `http://127.
 
 Use **Camera configuration** to set the driver source to a webcam index (for example `0`) and the cabin source to `off` or a private-LAN HTTP MJPEG address. URLs with credentials, non-private addresses, file paths, and duplicate sources are rejected. Use **System health** to inspect local camera status, model availability, database storage, WebSocket clients, and whether PostgreSQL is configured; no secret is displayed.
 
+Use the persistent left navigation to move between Overview, Live Monitoring, Candidates, Test Sessions, Evidence & Alerts, Reports, System Health, and Settings. Navigation changes the local view only; it does not create a second WebSocket or camera worker.
+
 ## Session workflow
 
 1. Enroll a consenting candidate and select them for driver monitoring.

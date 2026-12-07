@@ -1,207 +1,37 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {elapsed, localTime, mediaPath, point, request} from './api.js';
+import {Activity, AlertTriangle, Bell, Camera, ChevronLeft, ChevronRight, CircleHelp, Clock3, Download, FileText, HeartPulse, LayoutDashboard, Menu, MonitorPlay, Search, Settings2, ShieldCheck, SlidersHorizontal, Users, Video, X} from 'lucide-react';
+import {elapsed, localTime, point, request} from './api.js';
 import {useLive} from './useLive.js';
-import {Camera, EvidenceFrames} from './Camera.jsx';
+import {Camera as CameraFeed, EvidenceFrames} from './Camera.jsx';
 import {eventEvidence} from './camera.js';
 import {identitySummary, selectedCandidateLabel} from './identity.js';
 import {livenessSummary} from './liveness.js';
+import {availablePage, consolePages, messageForError} from './console.js';
 import './index.css';
 
-const label = (s = '') => String(s).replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
-const idText = (id = '') => String(id).slice(0, 12);
-const color = (tone) => ({
-  good: 'border-emerald-800 bg-emerald-950/50 text-emerald-200',
-  warn: 'border-amber-800 bg-amber-950/50 text-amber-200',
-  bad: 'border-red-800 bg-red-950/50 text-red-200',
-  neutral: 'border-slate-700 bg-slate-900 text-slate-300'
-})[tone || 'neutral'];
-function Badge({tone, children}) { return <span className={'pill '+color(tone)}>{children}</span>; }
-function Integrity({value}) {
-  if (!value) return null;
-  return <div className="mt-3 flex flex-wrap items-center gap-2">
-    <Badge tone={value.valid ? 'good' : 'bad'}>{value.valid ? 'Integrity valid' : 'Integrity check failed'}</Badge>
-    <span className="text-xs text-slate-400">{value.events_checked ?? 0} events checked · Signature {value.signature_valid === true ? 'verified' : value.signature_valid === false ? 'not verified' : 'not available'}</span>
-  </div>;
-}
-function Timeline({events = [], clockAt}) {
-  const [selected, setSelected] = useState(null);
-  const active = selected === null ? null : events[selected];
-  const evidence = eventEvidence(active);
-  const previousEvidence = mediaPath(active?.payload?.evidence_url) || mediaPath(active?.evidence_url);
-  return <section className="panel min-w-0">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">Event timeline</h2>
-      <span className="text-xs text-slate-400">{events.length} event{events.length === 1 ? '' : 's'}</span>
-    </div>
-    {clockAt && <p className="mt-1 text-xs text-slate-400">Master clock: {localTime(clockAt)}</p>}
-    {events.length ? <ol className="mt-3 max-h-72 divide-y divide-slate-800 overflow-auto">
-      {[...events].reverse().map((e, reverseIndex) => {
-        const index = events.length - 1 - reverseIndex;
-        const sim = e.payload?.simulated === true || /pedal|simulat/i.test(e.kind);
-        const attention = /intrusion|mismatch|warning/i.test(e.kind);
-        return <li key={(e.hash || index) + ":" + index}><button type="button" aria-pressed={selected === index} onClick={() => setSelected(index)} className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded px-2 py-3 text-left hover:bg-slate-800">
-          <span className="text-sm">{label(e.kind)}{typeof e.payload?.pedal === 'string' ? ` · ${label(e.payload.pedal)}` : ''}{typeof e.payload?.pressed === 'boolean' ? ` · ${e.payload.pressed ? 'pressed' : 'released'}` : ''}</span>
-          <span className="flex items-center gap-2"><span className="font-mono text-xs text-cyan-200">{point(e.elapsed_ms)}</span>{sim && <Badge tone="warn">Simulated</Badge>}{attention && <Badge tone="warn">Review</Badge>}</span>
-        </button></li>;
-      })}
-    </ol> : <p className="mt-4 text-sm text-slate-400">Start a session to record events.</p>}
-    <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-sm" aria-label="Evidence viewer">
-      <h3 className="font-semibold">Evidence viewer</h3>
-      {!active ? <p className="mt-1 text-slate-400">Select a timeline event to inspect its record.</p> : <>
-        <p className="mt-1 text-slate-300">Event #{Number.isInteger(active.seq) ? active.seq : "?"} · {localTime(active.at)}</p>
-        {active.hash && <p className="mt-1 break-all font-mono text-xs text-slate-400">SHA-256: {active.hash}</p>}
-        {evidence.length ? <EvidenceFrames items={evidence} seq={active.seq}/> : previousEvidence ? <img className="mt-3 max-h-56 rounded-lg" src={previousEvidence} alt={'Evidence for event '+active.seq}/> : <p className="mt-2 text-slate-400">No camera evidence linked to this event.</p>}
-      </>}
-    </div>
-  </section>;
-}
-async function imageBase64(file) {
-  if (!file || !/^image\/(jpeg|png)$/i.test(file.type) || file.size > 5_000_000) throw Error('Choose a JPEG or PNG under 5 MB. The image is processed locally and is not retained.');
-  const data = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
-  return String(data).split(',', 2)[1];
-}
-function Candidates({run, disabled, identity, onIdentity}) {
-  const [items, setItems] = useState([]), [name, setName] = useState(''), [consent, setConsent] = useState(false), [file, setFile] = useState(null), [selected, setSelected] = useState(null), [result, setResult] = useState(null);
-  const load = async () => setItems((await request('/api/candidates')).candidates);
-  useEffect(() => { load().catch(() => {}); }, []);
-  async function enroll() { await run(async () => { const image_base64 = await imageBase64(file); await request('/api/candidates', {display_name:name, consent, image_base64}); setName(''); setConsent(false); setFile(null); await load(); }); }
-  async function authenticate() { await run(async () => { const image_base64 = await imageBase64(file); setResult(await request('/api/candidates/'+encodeURIComponent(selected)+'/authenticate', {image_base64})); }); }
-  async function monitor() { await run(async () => { const next = await request('/api/identity/select/'+encodeURIComponent(selected), {}); setResult(next); onIdentity(next); }); }
-  async function remove(id) { await run(async () => { const response = await fetch('/api/candidates/'+encodeURIComponent(id), {method:'DELETE'}); if (!response.ok) throw Error('Could not delete candidate.'); if (selected === id) setSelected(null); await load(); }); }
-  return <section className="panel" aria-label="Candidate identity management"><h2 className="font-semibold">Candidate identity</h2><p className="mt-1 text-sm text-slate-400">Face images are processed locally for enrollment or authentication and are not stored. Automated results are advisory only.</p>
-    <div className="mt-3 grid gap-2 sm:grid-cols-2"><input className="btn text-left" value={name} maxLength="120" placeholder="Candidate name" onChange={e => setName(e.target.value)}/><input className="btn" type="file" accept="image/jpeg,image/png" onChange={e => setFile(e.target.files?.[0] || null)}/></div>
-    <label className="mt-3 flex gap-2 text-sm text-slate-300"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)}/> I have explicit consent for local biometric processing.</label>
-    <div className="mt-3 flex flex-wrap gap-2"><button className="btn primary" disabled={disabled || !name || !file || !consent} onClick={enroll}>Enroll candidate</button>{selected && <><button className="btn" disabled={disabled || !file} onClick={authenticate}>Authenticate selected</button><button className="btn" disabled={disabled} onClick={monitor}>Select for driver monitoring</button></>}</div>
-    <div className="mt-3 flex flex-wrap gap-2">{items.length ? items.map(item => <div key={item.id} className={'rounded border p-2 text-sm '+(selected === item.id ? 'border-cyan-500' : 'border-slate-700')}><button type="button" onClick={() => setSelected(item.id)}>{item.display_name} · {item.enrollment_samples} sample{item.enrollment_samples === 1 ? '' : 's'}</button><button className="ml-2 text-rose-300" disabled={disabled} onClick={() => remove(item.id)}>Delete</button></div>) : <span className="text-sm text-slate-400">No locally enrolled candidates.</span>}</div>
-    {identity?.candidate_id && <p className="mt-3 rounded-lg border border-cyan-800 bg-cyan-950/30 p-2 text-sm text-cyan-100">Selected for driver monitoring: <strong>{selectedCandidateLabel(identity, items)}</strong> · {identitySummary(identity).state}</p>}
-    {result && <p className="mt-3 text-sm text-slate-300">{result.candidate ? <>{result.candidate.display_name}: <strong>{label(result.result)}</strong> · similarity {result.similarity} · {result.advisory}</> : <>Driver monitoring: {identitySummary(result).state} · advisory only.</>}</p>}
-  </section>;
-}
-function CameraSetup({run, disabled}) {
-  const [driver, setDriver] = useState('0'), [cabin, setCabin] = useState('off'), [message, setMessage] = useState('');
-  const apply = () => run(async () => { const result = await request('/api/cameras/config', {driver, cabin}); setMessage(result.configured ? 'Sources accepted. Connecting locally…' : 'Configuration was not applied.'); });
-  return <section className="panel"><h2 className="font-semibold">Camera configuration</h2><p className="mt-1 text-sm text-slate-400">Use a webcam index, Off, or a private-LAN HTTP MJPEG URL without credentials. Sources are validated locally.</p><div className="mt-3 grid gap-2 sm:grid-cols-2"><input className="btn text-left" value={driver} aria-label="Driver camera source" onChange={e => setDriver(e.target.value)}/><input className="btn text-left" value={cabin} aria-label="Cabin camera source" onChange={e => setCabin(e.target.value)}/></div><button className="btn mt-3" disabled={disabled} onClick={apply}>Apply and reconnect cameras</button>{message && <p className="mt-2 text-sm text-cyan-200">{message}</p>}</section>;
-}
-function Health({run, disabled}) {
-  const [value, setValue] = useState(null);
-  return <section className="panel"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-semibold">System health</h2><p className="mt-1 text-sm text-slate-400">Local diagnostics only; credentials are never displayed.</p></div><button className="btn" disabled={disabled} onClick={() => run(async () => setValue(await request('/api/health')))}>Refresh health</button></div>{value && <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2"><p>Database: <strong>{value.database.available ? 'available' : 'unavailable'}</strong></p><p>Models: <strong>{value.models.face && value.models.hand ? 'available' : 'missing'}</strong></p><p>WebSocket clients: {value.websocket_clients}</p><p>PostgreSQL: {value.synchronization.configured ? 'configured locally' : 'not configured'}</p></div>}</section>;
-}
-function App() {
-  const {state, connection, accept} = useLive();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [report, setReport] = useState(null);
-  const [integrity, setIntegrity] = useState(null);
-  const [historyItems, setHistoryItems] = useState(null), [historyQuery, setHistoryQuery] = useState(''), [historyStatus, setHistoryStatus] = useState('');
-  const session = state?.session;
-  const running = session?.status === 'running';
-  const paused = session?.status === 'paused';
-  const live = connection === 'Live';
-  const controlsOff = !live || busy;
-  const readOnly = !live || busy;
-  async function run(fn) {
-    setError(''); setBusy(true);
-    try { await fn(); } catch (err) { setError(err.message); } finally { setBusy(false); }
-  }
-  const action = verb => run(async () => {
-    accept(await request('/api/session/' + verb, {}));
-    setIntegrity(null);
-    if (verb === 'start') setReport(null);
-  });
-  const pedal = key => run(async () => {
-    accept(await request('/api/pedal', {pedal:key, pressed: !state?.pedals?.[key]}));
-    setIntegrity(null);
-  });
-  const liveness = () => run(async () => accept({...state, liveness: await request('/api/liveness/challenge', {})}));
-  const history = id => run(async () => {
-    setReport(await request('/api/report/' + encodeURIComponent(id)));
-  });
-  const searchHistory = () => run(async () => setHistoryItems((await request('/api/history?query='+encodeURIComponent(historyQuery)+'&status='+encodeURIComponent(historyStatus))).sessions));
-  const verify = id => run(async () => {
-    const value = await request('/api/integrity/' + encodeURIComponent(id));
-    setIntegrity({id, value, lastSeq: state?.events?.at(-1)?.seq});
-  });
-  const shownIntegrity = integrity?.id === session?.id && integrity?.lastSeq === state?.events?.at(-1)?.seq ? integrity?.value : null;
-  const livenessStatus = livenessSummary(state?.liveness);
-  return <>
-    <header className="border-b border-slate-800 bg-slate-950">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-5 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl border border-cyan-700 bg-cyan-950 text-sm font-black tracking-tight text-cyan-200" aria-hidden="true">DS</div>
-          <div><h1 className="text-xl font-semibold tracking-tight">Drive Sentinel</h1><p className="text-xs text-slate-400">Examiner console · Stationary prototype</p></div>
-        </div>
-        <Badge tone={live ? 'good' : 'warn'}><span className={'h-2 w-2 rounded-full '+(live ? 'bg-emerald-400' : 'bg-amber-400')} aria-hidden="true"/>{connection}</Badge>
-      </div>
-    </header>
-    <main className="mx-auto max-w-7xl space-y-4 px-4 py-5 sm:px-6">
-      {!live && <p role="status" className="rounded-lg border border-amber-800 bg-amber-950/50 p-3 text-sm text-amber-200">Waiting for live updates from the local backend. Any displayed session information may be out of date.</p>}
-      {error && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/50 p-3 text-sm text-red-200">{error}</p>}
-      <section className="panel grid gap-4 lg:grid-cols-[1fr_auto] lg:items-center" aria-label="Session controls">
-        <div><div className="flex flex-wrap items-center gap-2"><p className="eyebrow">Common session clock</p><Badge tone={running ? 'good' : paused ? 'warn' : undefined}>{label(session?.status || 'Ready')}</Badge></div>
-          <p className="mt-1 font-mono text-4xl font-semibold tabular-nums tracking-tight text-cyan-100">{elapsed(session?.elapsed_ms)}</p>
-          <p className="mt-1 text-xs text-slate-400">{session ? 'Session ' + idText(session.id) : 'No session started'}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn primary" disabled={controlsOff || running || paused} onClick={() => action('start')}>Start session</button>
-          <button className="btn" disabled={controlsOff || (!running && !paused)} onClick={() => action(paused ? 'resume' : 'pause')}>{paused ? 'Resume' : 'Pause'}</button>
-          <button className="btn text-rose-200" disabled={controlsOff || (!running && !paused)} onClick={() => action('end')}>End session</button>
-        </div>
-      </section>
-      <section className="grid gap-4 lg:grid-cols-2" aria-label="Camera monitoring">
-        <Camera title="Driver camera" subtitle="Laptop webcam · Identity verification" data={state?.cameras?.driver} live={live}/>
-        <Camera title="Cabin camera" subtitle="Android camera · Instructor hand monitoring" data={state?.cameras?.cabin} live={live}/>
-      </section>
-      <CameraSetup run={run} disabled={readOnly}/>
-      <Candidates run={run} disabled={readOnly} identity={state?.identity} onIdentity={identity => accept({...state, identity})}/>
-      <div className="grid items-start gap-4 lg:grid-cols-[1fr_2fr]">
-        <div className="space-y-4">
-          <section className="panel">
-            <h2 className="font-semibold">Session signals</h2>
-            <dl className="mt-3 space-y-3 text-sm">
-              <div><dt>Candidate identity</dt><dd className="mt-1 space-y-1"><Badge tone={state?.identity?.confirmed ? 'good' : state?.identity?.state === 'mismatch' ? 'bad' : 'warn'}>{identitySummary(state?.identity).state}</Badge><p className="text-xs text-slate-400">{identitySummary(state?.identity).confirmed} · similarity {identitySummary(state?.identity).similarity} · observations {identitySummary(state?.identity).consecutive}/{identitySummary(state?.identity).required || '—'}</p></dd></div>
-              <div><dt>Liveness</dt><dd className="mt-1"><Badge tone={state?.liveness?.state === 'completed' ? 'good' : state?.liveness?.state === 'timed_out' || state?.liveness?.state === 'unavailable' ? 'bad' : 'warn'}>{livenessStatus.state}</Badge></dd></div>
-              <div className="flex flex-wrap justify-between gap-2"><dt>Instructor hand alerts</dt><dd><Badge>{state?.cameras?.cabin?.intervention_status ? label(state.cameras.cabin.intervention_status) : 'Not enabled'}</Badge></dd></div>
-            </dl>
-            <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3" aria-label="Liveness challenge">
-              <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold text-cyan-100">{livenessStatus.instruction}</p><span className="font-mono text-lg text-cyan-200">{livenessStatus.countdown}</span></div>
-              <p className="mt-1 text-xs text-slate-400">State: {livenessStatus.state} · Progress: {livenessStatus.progress}% · Stage: {livenessStatus.stage}</p>
-              <p className="mt-1 text-xs text-slate-400">{livenessStatus.face} · {livenessStatus.camera} · Landmark processing: {livenessStatus.fps} fps</p>
-              {state?.liveness?.detail && <p className="mt-1 text-xs text-amber-200">{state.liveness.detail}</p>}
-              <button className="btn mt-3" disabled={controlsOff} onClick={liveness}>Start new liveness challenge</button>
-            </div>
-            <div className="mt-4 border-t border-slate-800 pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">Instructor pedals</h3><Badge tone="warn">Simulated input</Badge></div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {['brake','clutch'].map(key => <button className={'btn '+(state?.pedals?.[key] ? 'border-amber-500 text-amber-200' : '')} key={key} aria-pressed={Boolean(state?.pedals?.[key])} disabled={!running || controlsOff} onClick={() => pedal(key)}>{label(key)}: {state?.pedals?.[key] ? 'Pressed' : 'Released'}</button>)}
-              </div>
-            </div>
-          </section>
-          <section className="panel"><h2 className="font-semibold">Audit log</h2><p className="mt-1 text-sm text-slate-400">Verify the recorded session chain and checkpoint.</p>
-            <button className="btn mt-3" disabled={!session || readOnly} onClick={() => verify(session.id)}>Check integrity</button>
-            <Integrity value={shownIntegrity}/>
-          </section>
-          <Health run={run} disabled={readOnly}/>
-        </div>
-        <Timeline key={session?.id || 'initial'} events={state?.events} clockAt={state?.clock_at}/>
-      </div>
-      <section className="panel">
-        <h2 className="font-semibold">Session history & reports</h2>
-        <p className="mt-1 text-sm text-slate-400">Examiner review only. The prototype does not issue pass or fail decisions.</p>
-        <div className="mt-3 flex flex-wrap gap-2"><input className="btn text-left" value={historyQuery} onChange={e => setHistoryQuery(e.target.value)} placeholder="Search candidate or session"/><select className="btn" value={historyStatus} onChange={e => setHistoryStatus(e.target.value)}><option value="">All states</option><option value="ended">Ended</option><option value="running">Running</option><option value="paused">Paused</option></select><button className="btn" disabled={readOnly} onClick={searchHistory}>Filter history</button></div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {(historyItems || state?.history)?.length ? (historyItems || state.history).map(item => <button key={item.id} className="btn" disabled={readOnly} onClick={() => history(item.id)}>{item.candidates?.length ? item.candidates.join(', ')+' · ' : ''}{idText(item.id)} · {label(item.status)} · {elapsed(item.elapsed_ms)}</button>) :
-            <p className="text-sm text-slate-400">No recorded sessions yet.</p>}
-        </div>
-        {report && <article className="mt-4 rounded-xl border border-slate-800 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Report: {idText(report.session?.id)}</h3><button className="btn" onClick={() => setReport(null)}>Close report</button></div>
-          <p className="mt-1 text-sm text-slate-400">Started: {localTime(report.session?.started_at)} · Duration: {elapsed(report.session?.elapsed_ms)}{Number.isInteger(report.simulated_pedal_presses) ? ` · Simulated pedal presses: ${report.simulated_pedal_presses}` : ""}</p>
-          <Integrity value={report.integrity}/>
-          <div className="mt-3 flex flex-wrap gap-2"><a className="btn" href={'/api/report/'+encodeURIComponent(report.session.id)+'/download.json'}>Download JSON</a><a className="btn" href={'/api/report/'+encodeURIComponent(report.session.id)+'/download.pdf'}>Download PDF</a></div>
-          <div className="mt-3"><Timeline key={report.session?.id} events={report.events}/></div>
-        </article>}
-      </section>
-    </main>
-  </>;
-}
+const label = value => String(value || '').replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
+const idText = value => String(value || '').slice(0, 10);
+const nav = [[LayoutDashboard,consolePages[0]],[MonitorPlay,consolePages[1]],[Users,consolePages[2]],[Clock3,consolePages[3]],[AlertTriangle,consolePages[4]],[FileText,consolePages[5]],[HeartPulse,consolePages[6]],[Settings2,consolePages[7]]];
+const tone = value => ({good:'good',completed:'good',matched:'good',running:'good',warn:'warn',preparing:'warn',awaiting_response:'warn',bad:'bad',timed_out:'bad',mismatch:'bad',unavailable:'bad',neutral:'neutral'})[value] || 'neutral';
+function Badge({kind='neutral', children}) { return <span className={'status '+tone(kind)}>{children}</span>; }
+function Toast({toast, clear}) { return toast && <div role="status" className={'toast '+toast.kind}><span>{toast.message}</span><button aria-label="Dismiss notification" onClick={clear}><X size={16}/></button></div>; }
+function Sidebar({page, setPage, collapsed, setCollapsed}) { return <aside className={'sidebar '+(collapsed ? 'collapsed' : '')}><div className="brand"><div className="brand-mark"><ShieldCheck size={20}/></div>{!collapsed && <div><strong>Drive Sentinel</strong><span>Examiner Console</span></div>}<button aria-label="Toggle sidebar" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <ChevronRight size={18}/> : <ChevronLeft size={18}/>}</button></div><nav aria-label="Primary navigation">{nav.map(([Icon,name]) => <button key={name} className={page === name ? 'active' : ''} onClick={() => setPage(name)} title={collapsed ? name : undefined}><Icon size={19}/>{!collapsed && <span>{name}</span>}</button>)}</nav><div className="sidebar-foot">{!collapsed && <><span className="eyebrow">Demonstration mode</span><p>All AI alerts are advisory.</p></>}</div></aside>; }
+function Topbar({page, connection, setMobile}) { return <header className="topbar"><button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobile(true)}><Menu size={20}/></button><div><span className="eyebrow">Drive Sentinel / {page}</span><h1>{page}</h1></div><div className="top-status"><Badge kind={connection === 'Live' ? 'good' : 'warn'}><span className="dot"/>{connection}</Badge><button className="icon-btn" aria-label="Notifications"><Bell size={18}/></button></div></header>; }
+function Stat({icon:Icon, title, value, note, kind}) { return <article className="metric"><div className={'metric-icon '+(kind || 'neutral')}><Icon size={19}/></div><div><span>{title}</span><strong>{value}</strong>{note && <small>{note}</small>}</div></article>; }
+function Empty({icon:Icon=CircleHelp, title, detail}) { return <div className="empty"><Icon size={27}/><strong>{title}</strong><p>{detail}</p></div>; }
+function Overview({state, go}) { const events = state?.events || []; const history = state?.history || []; return <div className="page-grid overview"><section className="intro"><div><span className="eyebrow">Operations overview</span><h2>Local examination command center</h2><p>Monitor a stationary demonstration, inspect the signed audit trail, and keep all sensitive processing on this laptop.</p></div><button className="primary-btn" onClick={() => go('Live Monitoring')}><MonitorPlay size={17}/>Open live monitoring</button></section><section className="metrics"><Stat icon={Clock3} title="Current session" value={state?.session ? label(state.session.status) : 'Ready'} note={state?.session ? elapsed(state.session.elapsed_ms) : 'No active session'} kind={state?.session?.status}/><Stat icon={Activity} title="Audit events" value={events.length} note="Current local timeline" kind="good"/><Stat icon={Users} title="Recorded sessions" value={history.length} note="Stored locally"/><Stat icon={Video} title="Camera feeds" value={Object.values(state?.cameras || {}).filter(c => c.status === 'connected').length+'/2'} note="Fresh sources only" kind="warn"/></section><section className="panel overview-timeline"><PanelTitle title="Recent activity" action="View evidence" onAction={() => go('Evidence & Alerts')}/><Timeline events={events.slice(-6)} compact/></section><section className="panel safety"><ShieldCheck size={22}/><div><h3>Privacy and decision boundary</h3><p>Templates, evidence, reports, and diagnostics remain local. The console never makes an automated pass/fail decision.</p></div></section></div>; }
+function PanelTitle({title, action, onAction}) { return <div className="panel-title"><h2>{title}</h2>{action && <button className="text-btn" onClick={onAction}>{action}<ChevronRight size={15}/></button>}</div>; }
+function SessionControls({state, run, accept, notify}) { const session=state?.session, running=session?.status==='running', paused=session?.status==='paused'; const action=verb => run(async()=>{accept(await request('/api/session/'+verb,{})); notify('Session '+(verb==='start'?'started':verb+'d') ,'good');}); return <section className="session-controls"><div><span className="eyebrow">Shared session clock</span><strong>{elapsed(session?.elapsed_ms)}</strong><span className="session-id">{session ? 'ID '+idText(session.id) : 'No session active'}</span></div><div className="control-actions"><Badge kind={session?.status || 'neutral'}>{label(session?.status || 'Ready')}</Badge><button className="primary-btn" disabled={running||paused} onClick={()=>action('start')}>Start session</button><button disabled={!running&&!paused} onClick={()=>action(paused?'resume':'pause')}>{paused?'Resume':'Pause'}</button><button className="danger-btn" disabled={!running&&!paused} onClick={()=>action('end')}>End</button></div></section>; }
+function Signal({icon:Icon,title,value,detail,kind}) { return <div className="signal"><div className={'signal-icon '+tone(kind)}><Icon size={17}/></div><div><span>{title}</span><strong>{value}</strong>{detail&&<small>{detail}</small>}</div></div>; }
+function Monitoring({state, connection, run, accept, notify}) { const identity=identitySummary(state?.identity), live=livenessSummary(state?.liveness), running=state?.session?.status==='running'; const pedal=key => run(async()=>{accept(await request('/api/pedal',{pedal:key,pressed:!state?.pedals?.[key]})); notify(key+' input recorded as simulated','warn');}); const liveness=()=>run(async()=>{accept({...state,liveness:await request('/api/liveness/challenge',{})});notify('New advisory liveness challenge started','good');}); return <div className="monitoring"><SessionControls state={state} run={run} accept={accept} notify={notify}/><section className="camera-grid"><CameraFeed title="Driver camera" subtitle="Identity and liveness observation" data={state?.cameras?.driver} live={connection==='Live'}/><CameraFeed title="Cabin camera" subtitle="Instructor-zone observation" data={state?.cameras?.cabin} live={connection==='Live'}/></section><section className="signal-grid"><Signal icon={Users} title="Driver identity" value={identity.state} detail={`${identity.confirmed} · ${identity.consecutive}/${identity.required||'—'} observations`} kind={state?.identity?.confirmed?'good':state?.identity?.state}/><Signal icon={Activity} title="Liveness" value={live.state} detail={live.face+' · '+live.fps+' fps'} kind={state?.liveness?.state}/><Signal icon={AlertTriangle} title="Cabin intervention" value={label(state?.intervention?.state||'not_configured')} detail="Ownership remains uncertain" kind={state?.intervention?.state==='suspected_intrusion'?'warn':'neutral'}/><Signal icon={Video} title="Connectivity" value={Object.values(state?.cameras||{}).filter(c=>c.status==='connected').length+'/2 feeds'} detail="Fresh local frames" kind="good"/></section><section className="live-bottom"><article className="panel liveness"><PanelTitle title="Challenge response"/><div className="challenge"><div><span className="eyebrow">Instruction</span><h3>{live.instruction}</h3><p>Stage: {live.stage} · Progress {live.progress}%</p></div><strong>{live.countdown}</strong></div><div className="progress"><i style={{width:live.progress+'%'}}/></div><button className="primary-btn" onClick={liveness}>Start new challenge</button></article><article className="panel pedals"><PanelTitle title="Instructor inputs"/><p>Simulation only — not physical pedal detection.</p><div><button className={state?.pedals?.brake?'pressed':''} disabled={!running} onClick={()=>pedal('brake')}>Brake <span>{state?.pedals?.brake?'Pressed':'Released'}</span></button><button className={state?.pedals?.clutch?'pressed':''} disabled={!running} onClick={()=>pedal('clutch')}>Clutch <span>{state?.pedals?.clutch?'Pressed':'Released'}</span></button></div></article><article className="panel compact-events"><PanelTitle title="Live audit"/><Timeline events={(state?.events||[]).slice(-5)} compact/></article></section></div>; }
+function CandidatePage({run, state, notify}) { const [items,setItems]=useState([]),[query,setQuery]=useState(''),[name,setName]=useState(''),[consent,setConsent]=useState(false),[file,setFile]=useState(null),[selected,setSelected]=useState(null),[confirm,setConfirm]=useState(null); const load=async()=>setItems((await request('/api/candidates')).candidates); useEffect(()=>{load().catch(()=>{});},[]); const toBase64=async()=>{if(!file||!/^image\/(jpeg|png)$/i.test(file.type)||file.size>5e6)throw Error('Choose a JPEG or PNG under 5 MB.'); return String(await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);})).split(',',2)[1];}; const enroll=()=>run(async()=>{await request('/api/candidates',{display_name:name,consent,image_base64:await toBase64()});setName('');setConsent(false);setFile(null);await load();notify('Candidate enrolled locally','good');}); const select=()=>run(async()=>{await request('/api/identity/select/'+encodeURIComponent(selected),{});notify('Candidate selected for driver monitoring','good');}); const remove=id=>run(async()=>{const response=await fetch('/api/candidates/'+encodeURIComponent(id),{method:'DELETE'});if(!response.ok)throw Error('Could not delete candidate.');setConfirm(null);setSelected(null);await load();notify('Candidate and local template deleted','warn');}); const filtered=items.filter(item=>item.display_name.toLowerCase().includes(query.toLowerCase())); return <div className="two-column"><section className="panel"><PanelTitle title="Register candidate"/><p className="muted">Face images are processed locally for enrollment and not stored. Explicit consent is required.</p><div className="form-grid"><label>Name<input value={name} onChange={e=>setName(e.target.value)} maxLength="120"/></label><label>Enrollment image<input type="file" accept="image/jpeg,image/png" onChange={e=>setFile(e.target.files?.[0]||null)}/></label></div><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>I have explicit consent for local biometric processing.</label><button className="primary-btn" disabled={!name||!file||!consent} onClick={enroll}>Enroll candidate</button></section><section className="panel"><PanelTitle title="Candidates"/><div className="search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search locally enrolled candidates"/></div><div className="candidate-list">{filtered.length?filtered.map(item=><div key={item.id} className={'candidate '+(selected===item.id?'selected':'')}><button onClick={()=>setSelected(item.id)}><strong>{item.display_name}</strong><span>{item.enrollment_samples} sample{item.enrollment_samples===1?'':'s'} · {idText(item.id)}</span></button><button className="icon-btn danger" aria-label={'Delete '+item.display_name} onClick={()=>setConfirm(item)}><X size={16}/></button></div>):<Empty icon={Users} title="No matching candidates" detail="Enroll a consenting candidate to begin local monitoring."/>}</div>{selected&&<button className="primary-btn" onClick={select}>Select for driver monitoring</button>}</section>{confirm&&<Confirm title="Delete candidate?" detail={'This removes '+confirm.display_name+' and its local enrollment template. This cannot be undone.'} onCancel={()=>setConfirm(null)} onConfirm={()=>remove(confirm.id)}/>}</div>; }
+function Timeline({events=[],compact=false}) { const [active,setActive]=useState(null); const selected=active===null?null:events[active], evidence=eventEvidence(selected); return <div className={'timeline '+(compact?'compact':'')}>{events.length?events.slice().reverse().map((event,reverse)=>{const index=events.length-1-reverse;return <button key={(event.hash||index)+index} className={active===index?'selected':''} onClick={()=>setActive(index)}><span className="event-kind">{label(event.kind)}</span><span>{point(event.elapsed_ms)}</span></button>}):<Empty title="No recorded events" detail="Start a session to create an audit timeline."/>}{selected&&<div className="event-detail"><strong>{label(selected.kind)}</strong><span>{localTime(selected.at)}</span>{evidence.length?<EvidenceFrames items={evidence} seq={selected.seq}/>:<p>No linked camera frames for this event.</p>}</div>}</div>; }
+function Evidence({events}) { const [filter,setFilter]=useState(''); const filtered=(events||[]).filter(e=>!filter||e.kind.includes(filter)); return <div className="page-grid"><section className="panel"><PanelTitle title="Evidence investigation"/><div className="filter-row"><select value={filter} onChange={e=>setFilter(e.target.value)}><option value="">All categories</option><option value="pedal">Simulated pedals</option><option value="identity">Identity</option><option value="liveness">Liveness</option><option value="camera">Camera links</option></select><span>{filtered.length} events</span></div><Timeline events={filtered}/></section></div>; }
+function Sessions({state,run,notify}) { const [query,setQuery]=useState(''),[status,setStatus]=useState(''),[rows,setRows]=useState(null); const search=()=>run(async()=>setRows((await request('/api/history?query='+encodeURIComponent(query)+'&status='+status)).sessions)); const values=rows||state?.history||[]; return <div className="page-grid"><section className="panel"><PanelTitle title="Test sessions"/><div className="filter-row"><div className="search"><Search size={16}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Candidate or session ID"/></div><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">All states</option><option value="ended">Ended</option><option value="running">Running</option><option value="paused">Paused</option></select><button onClick={search}>Apply filters</button></div><div className="table-wrap"><table><thead><tr><th>Session</th><th>Candidate</th><th>Status</th><th>Duration</th></tr></thead><tbody>{values.map(item=><tr key={item.id}><td>{idText(item.id)}</td><td>{item.candidates?.join(', ')||'Not selected'}</td><td><Badge kind={item.status}>{label(item.status)}</Badge></td><td>{elapsed(item.elapsed_ms)}</td></tr>)}</tbody></table>{!values.length&&<Empty icon={Clock3} title="No sessions found" detail="Change the filters or start a new stationary demonstration."/>}</div></section></div>; }
+function Reports({state,run}) { const [report,setReport]=useState(null); const load=id=>run(async()=>setReport(await request('/api/report/'+id))); const sessions=state?.history||[]; return <div className="two-column"><section className="panel"><PanelTitle title="Report center"/><p className="muted">Only ended local sessions have signed final checkpoints.</p>{sessions.length?sessions.map(item=><button className="report-row" key={item.id} onClick={()=>load(item.id)}><span><strong>{idText(item.id)}</strong><small>{localTime(item.started_at)}</small></span><Badge kind={item.status}>{label(item.status)}</Badge></button>):<Empty icon={FileText} title="No reports yet" detail="End a session to create a reviewable local report."/>}</section><section className="panel">{report?<><PanelTitle title="Report detail"/><Stat icon={ShieldCheck} title="Audit integrity" value={report.integrity.valid?'Valid':'Check failed'} note={report.integrity.signature_valid?'Signed checkpoint verified':'Signature not available'} kind={report.integrity.valid?'good':'bad'}/><p className="muted">{report.outcome}</p><div className="download-row"><a className="primary-btn" href={'/api/report/'+report.session.id+'/download.pdf'}><Download size={16}/>Download PDF</a><a href={'/api/report/'+report.session.id+'/download.json'}><Download size={16}/>Download JSON</a></div><Timeline events={report.events}/></>:<Empty icon={FileText} title="Select a session" detail="Open a report to inspect its integrity and downloads."/>}</section></div>; }
+function Health({run}) { const [value,setValue]=useState(null); const refresh=()=>run(async()=>setValue(await request('/api/health'))); return <div className="page-grid"><section className="panel"><PanelTitle title="System health" action="Refresh" onAction={refresh}/>{value?<div className="health-grid"><Stat icon={ShieldCheck} title="Database" value={value.database.available?'Available':'Unavailable'} note={value.database.bytes+' bytes'} kind={value.database.available?'good':'bad'}/><Stat icon={Activity} title="AI models" value={value.models.face&&value.models.hand?'Available':'Attention'} note="Local verified cache" kind={value.models.face&&value.models.hand?'good':'warn'}/><Stat icon={Video} title="WebSocket" value={value.websocket_clients+' client(s)'} note="Live local subscribers" kind="good"/><Stat icon={SlidersHorizontal} title="PostgreSQL" value={value.synchronization.configured?'Configured':'Optional'} note={value.synchronization.driver_available?'Driver available':'Driver not installed'} kind={value.synchronization.configured?'good':'neutral'}/></div>:<Empty icon={HeartPulse} title="Diagnostics not loaded" detail="Refresh to inspect local system health without exposing credentials."/>}</section></div>; }
+function Settings({run,notify}) { const [driver,setDriver]=useState('0'),[cabin,setCabin]=useState('off'); const apply=()=>run(async()=>{await request('/api/cameras/config',{driver,cabin});notify('Camera configuration applied; reconnecting local workers','good');}); return <div className="two-column"><section className="panel"><PanelTitle title="Camera sources"/><p className="muted">A source may be a webcam index, Off, or a private-LAN HTTP MJPEG URL. Credentials and public addresses are refused.</p><div className="form-grid"><label>Driver camera<input value={driver} onChange={e=>setDriver(e.target.value)}/></label><label>Cabin camera<input value={cabin} onChange={e=>setCabin(e.target.value)}/></label></div><button className="primary-btn" onClick={apply}>Apply and reconnect</button></section><section className="panel"><PanelTitle title="Demonstration safeguards"/><ul className="rules"><li><Badge kind="warn">Simulated</Badge> Pedal controls never represent vehicle wiring.</li><li><Badge kind="neutral">Local</Badge> Biometric templates and evidence stay on this laptop.</li><li><Badge kind="warn">Advisory</Badge> No alert can issue a candidate verdict.</li></ul></section></div>; }
+function Confirm({title,detail,onCancel,onConfirm}) { return <div className="modal-backdrop" role="presentation"><div className="modal" role="dialog" aria-modal="true" aria-label={title}><AlertTriangle size={22}/><h2>{title}</h2><p>{detail}</p><div><button onClick={onCancel}>Cancel</button><button className="danger-btn" onClick={onConfirm}>Delete locally</button></div></div></div>; }
+function App() { const {state,connection,accept}=useLive(); const [page,setPage]=useState('Overview'),[collapsed,setCollapsed]=useState(false),[mobile,setMobile]=useState(false),[busy,setBusy]=useState(false),[toast,setToast]=useState(null); const notify=(message,kind='neutral')=>{setToast({message,kind});setTimeout(()=>setToast(null),4500);}; const run=async fn=>{setBusy(true);try{await fn();}catch(error){notify(messageForError(error),'bad');}finally{setBusy(false);}}; const current=useMemo(()=>({Overview:<Overview state={state} go={setPage}/>, 'Live Monitoring':<Monitoring state={state} connection={connection} run={run} accept={accept} notify={notify}/>, Candidates:<CandidatePage state={state} run={run} notify={notify}/>, 'Test Sessions':<Sessions state={state} run={run} notify={notify}/>, 'Evidence & Alerts':<Evidence events={state?.events}/>, Reports:<Reports state={state} run={run}/>, 'System Health':<Health run={run}/>, Settings:<Settings run={run} notify={notify}/>})[availablePage(page)],[page,state,connection]); return <div className="app-shell"><Sidebar page={page} setPage={name=>{setPage(availablePage(name));setMobile(false);}} collapsed={collapsed} setCollapsed={setCollapsed}/>{mobile&&<div className="mobile-backdrop" onClick={()=>setMobile(false)}/>}<main><Topbar page={page} connection={connection} setMobile={setMobile}/>{busy&&<div className="loading-bar"/>}<div className="content">{connection!=='Live'&&<div className="connection-banner"><AlertTriangle size={17}/>Local live connection is {connection.toLowerCase()}; controls may be unavailable until it reconnects.</div>}{current}</div></main><Toast toast={toast} clear={()=>setToast(null)}/></div>; }
 createRoot(document.getElementById('root')).render(<App/>);

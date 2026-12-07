@@ -1,10 +1,10 @@
 # Software acceptance report
 
-Updated: 2026-12-07
+Updated: 2026-12-08
 
 ## Implemented and automated
 
-- Local FastAPI/React dashboard with session control, WebSocket updates, signed SQLite audit chain, integrity reports, JSON export, and simulated brake/clutch controls.
+- Local FastAPI/React command-center dashboard with persistent navigation, one WebSocket connection, signed SQLite audit chain, candidate/session/evidence/report/health/settings pages, JSON/PDF export, and clearly labeled simulated brake/clutch controls.
 - Independent driver/cabin camera workers with stale-feed handling and bounded, receipt-time camera evidence linked to simulated pedal events. Calibrated capture estimates remain opt-in and visibly labeled as estimates.
 - Local consented candidate enrollment, one-to-one authentication, reset-safe continuous identity status, and dashboard candidate selection. Face templates and runtime data remain local.
 - Twenty-second advisory liveness state machine with visible challenge text, countdown, diagnostics, normalised eye-aspect-ratio open/closed/open blink response, relative landmark head-turn response, and signed start/completion/timeout events.
@@ -12,11 +12,13 @@ Updated: 2026-12-07
 
 ## Automated evidence
 
-The current local regression suite contains 40 Python tests and 9 frontend tests. It covers session integrity, camera worker lifecycle, evidence persistence/tampering, WebSocket teardown, continuous identity lifecycle, liveness state transitions, candidate controls, calibration math/replay, optional sync validation, and dashboard utility rendering. The production Vite dashboard is built from `ui/` during verification and by GitHub Actions.
+The current local regression suite contains 40 Python tests and 12 frontend tests. It covers session integrity, camera worker lifecycle, evidence persistence/tampering, WebSocket teardown, continuous identity lifecycle, liveness state transitions, candidate controls, calibration math/replay, optional sync validation, dashboard navigation, control guards, safe API error messages, and utility rendering. The production Vite dashboard is built from `ui/` during verification and by GitHub Actions.
 
 ## Physical validation status
 
 Not completed in this repository: real webcam/Android streams, participant biometric enrollment/authentication, real blink/head-turn responses, cabin intrusion behavior, optical latency measurement, and PostgreSQL connectivity with a user-controlled DSN. These checks require the target equipment, explicit consent where applicable, and/or credentials. See `HARDWARE_VALIDATION.md` and `WINDOWS_M2.md`.
+
+Browser-based visual inspection at 1366x768 and 1920x1080 was not run in this environment because Playwright is not installed. The responsive production build should be inspected on the target Windows machine before demonstration.
 
 ## Limitations
 
