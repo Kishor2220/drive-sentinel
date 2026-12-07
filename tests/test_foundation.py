@@ -14,7 +14,7 @@ from backend.landmarks import MediaPipeTasks
 from backend.liveness import LivenessChallenge
 from backend.intervention import ZoneMonitor
 from backend.pedals import PedalAdapter
-from backend.postgres_sync import PostgresSync
+from backend.postgres_sync import PostgresSync, SyncRejected
 from backend.store import Store, canonical, digest
 from tools.fetch_models import fetch
 
@@ -267,9 +267,17 @@ class FoundationTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): pass
             def cursor(self): return Cursor()
-        report = {"session":{"id":"s"}, "events":[{"seq":1,"hash":"h"}]}
+        report = {"session":{"id":"s", "status":"ended"}, "events":[{"seq":1,"hash":"h"}],
+                  "integrity":{"valid":True, "signature_valid":True}}
         self.assertEqual(PostgresSync("postgresql://local", connect=lambda _:Conn()).sync_report(report)["events"], 1)
         self.assertEqual(len(calls), 2)
+
+    def test_postgres_sync_rejects_unverified_or_running_reports(self):
+        sync = PostgresSync("postgresql://local", connect=lambda _:None)
+        with self.assertRaises(SyncRejected):
+            sync.sync_report({"session":{"id":"s", "status":"running"}, "events":[], "integrity":{"valid":True, "signature_valid":True}})
+        with self.assertRaises(SyncRejected):
+            sync.sync_report({"session":{"id":"s", "status":"ended"}, "events":[], "integrity":{"valid":False, "signature_valid":False}})
 
     def test_http_lifecycle_integrity_and_history(self):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:

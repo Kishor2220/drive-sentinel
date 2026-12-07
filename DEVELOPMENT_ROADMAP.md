@@ -12,21 +12,23 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] M5 advisory cabin hand-zone detection with consecutive-frame confirmation and explicit uncertain ownership.
 - [x] M6 debounced simulated pedal adapter integrated with evidence association.
 
-## Active
+## Completed software scope
 
-- [ ] M4/M5 end-to-end real-camera regressions (physical validation pending; synthetic coverage remains to expand).
+- [x] M7 bounded local event processing, evidence metadata, and calibration-aware receipt/capture estimates.
+- [x] M8 optional PostgreSQL event replication, idempotent upserts, and refusal of running or unverified reports.
+- [x] M9 signed-chain, checkpoint, evidence-tamper, crash-recovery, and report integrity checks.
+- [x] M10 unified React dashboard with candidate selection, identity/liveness diagnostics, camera panels, event viewer, and advisory labels.
+- [x] M11 JSON examiner reports and local signed integrity status. PDF output is deliberately not generated because the authoritative JSON report avoids an unverified rendering layer.
+- [x] M12 Windows launch scripts, documentation, automated regression coverage, build verification, and package workflow.
 
-## Queued
+## Pending external validation
 
-- [ ] M7 bounded central event processing and expanded evidence metadata.
-- [ ] M8 optional PostgreSQL synchronization/migrations and idempotent replay.
-- [ ] M9 expanded integrity/audit verification.
-- [ ] M10 dashboard completion.
-- [ ] M11 JSON/PDF reports.
-- [ ] M12 scripts, documentation, test expansion, package, final ZIP.
+- [ ] M4/M5 real-camera and liveness regressions on the target hardware.
+- [ ] Optional local PostgreSQL connectivity exercise using user-managed credentials.
 
 ## Physical validation (does not block software work)
 
 - [ ] Validate real YuNet/SFace enrollment and authentication with consenting participants.
 - [ ] Measure driver/cabin latency and uncertainty using the optical procedure.
 - [ ] Validate liveness challenges and cabin-zone behavior with a stationary mock setup.
+- [ ] Exercise PostgreSQL report synchronization against a protected, user-managed local database.

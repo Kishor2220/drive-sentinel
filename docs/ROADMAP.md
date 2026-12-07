@@ -4,10 +4,10 @@
 |---|---|---|
 | M1. Integrated dashboard foundation | Implemented | From the browser: start, simulate both pedals, pause/resume, end, view the report and verify it survives refresh. Automated clock, persistence, WebSocket and tampering tests pass. |
 | M2. Dual cameras and timestamp-linked evidence | Implemented; physical verification pending | Connect webcam and Android through a local adapter, handle drop/reconnect, measure alignment with a shared visual cue, show uncertainty and open the evidence at an event time. |
-| M3. Identity, continuous verification and basic liveness | Pending | Use YuNet for face detection and SFace for one-to-one comparison. With consenting participants, record test outcomes for enrolled driver, wrong driver, camera loss, and simple presentation attempts; store only necessary data. |
-| M4. MediaPipe instructor-zone alerts | Pending | Use a calibrated stationary mock steering zone and log alert evidence. Evaluate reaching into the zone versus normal gestures. No intervention verdict from the model. |
-| M5. PostgreSQL and completed examiner workflow | Pending | Sync to local PostgreSQL after going offline and online. Re-upload without duplicates, restore/report on a historical session and verify the chain and trusted checkpoint. |
-| M6. Integrated Windows + Android demo | Pending | Run the complete rehearsal, publish measured latency and failure cases, verify data deletion, and document a clean Windows install. |
+| M3. Identity, continuous verification and basic liveness | Software implemented; physical validation pending | Local YuNet/SFace one-to-one comparison, candidate consent/deletion, reset-safe continuous identity, and a 20-second advisory blink/head-turn challenge are integrated and tested. Real participant and presentation-attack evaluation remains required. |
+| M4. MediaPipe instructor-zone alerts | Software implemented; physical validation pending | Local consecutive-frame cabin-zone monitoring is integrated with explicitly uncertain ownership. A stationary mock evaluation of reach/non-reach behavior remains required. |
+| M5. PostgreSQL and completed examiner workflow | Software implemented; local PostgreSQL exercise pending | Completed, signed, integrity-valid reports can be idempotently replicated to an optional PostgreSQL instance. SQLite remains authoritative; a user-provided local DSN and exercise are still required. |
+| M6. Integrated Windows + Android demo | Software complete; physical validation pending | Windows launch scripts, local dashboard, dual-camera resilience, calibration procedure and reports are present. The physical rehearsal and measured results remain a required acceptance gate. |
 
 ## Next on your equipment
 

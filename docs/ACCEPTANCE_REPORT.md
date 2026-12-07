@@ -1,0 +1,23 @@
+# Software acceptance report
+
+Updated: 2026-12-07
+
+## Implemented and automated
+
+- Local FastAPI/React dashboard with session control, WebSocket updates, signed SQLite audit chain, integrity reports, JSON export, and simulated brake/clutch controls.
+- Independent driver/cabin camera workers with stale-feed handling and bounded, receipt-time camera evidence linked to simulated pedal events. Calibrated capture estimates remain opt-in and visibly labeled as estimates.
+- Local consented candidate enrollment, one-to-one authentication, reset-safe continuous identity status, and dashboard candidate selection. Face templates and runtime data remain local.
+- Twenty-second advisory liveness state machine with visible challenge text, countdown, diagnostics, normalised eye-aspect-ratio open/closed/open blink response, relative landmark head-turn response, and signed start/completion/timeout events.
+- Local MediaPipe cabin hand-zone monitor, debounced simulated pedal adapter, verified model manifest/cache downloader, and optional idempotent PostgreSQL replica for completed, integrity-valid reports.
+
+## Automated evidence
+
+The current local regression suite contains 40 Python tests and 9 frontend tests. It covers session integrity, camera worker lifecycle, evidence persistence/tampering, WebSocket teardown, continuous identity lifecycle, liveness state transitions, candidate controls, calibration math/replay, optional sync validation, and dashboard utility rendering. The production Vite dashboard is built from `ui/` during verification and by GitHub Actions.
+
+## Physical validation status
+
+Not completed in this repository: real webcam/Android streams, participant biometric enrollment/authentication, real blink/head-turn responses, cabin intrusion behavior, optical latency measurement, and PostgreSQL connectivity with a user-controlled DSN. These checks require the target equipment, explicit consent where applicable, and/or credentials. See `HARDWARE_VALIDATION.md` and `WINDOWS_M2.md`.
+
+## Limitations
+
+All identity, liveness, hand-zone, timing, and pedal results remain advisory. The application does not make an automated pass/fail or intervention determination. Receipt time is not a sensor timestamp, calibration is not synchronization proof, and the liveness check is not certified anti-spoofing.

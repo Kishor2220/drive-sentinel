@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 
 class SyncUnavailable(RuntimeError): pass
+class SyncRejected(ValueError): pass
 
 class PostgresSync:
     def __init__(self, dsn, connect=None):
@@ -20,6 +21,11 @@ class PostgresSync:
             raise SyncUnavailable("Install the optional psycopg dependency to enable PostgreSQL sync.") from exc
     def sync_report(self, report):
         session = report["session"]; rows = report["events"]
+        integrity = report.get("integrity", {})
+        if session.get("status") != "ended":
+            raise SyncRejected("Only completed local sessions can be synchronized.")
+        if integrity.get("valid") is not True or integrity.get("signature_valid") is not True:
+            raise SyncRejected("Verify the local signed report before synchronization.")
         with self._connection() as conn, conn.cursor() as cur:
             cur.execute("CREATE TABLE IF NOT EXISTS drive_sentinel_events (event_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, seq INTEGER NOT NULL, body JSONB NOT NULL, hash TEXT NOT NULL, synced_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(session_id,seq))")
             for event in rows:

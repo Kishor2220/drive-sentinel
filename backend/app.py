@@ -19,7 +19,7 @@ from .landmarks import LandmarkError, MediaPipeTasks
 from .liveness import LivenessChallenge
 from .intervention import ZoneMonitor
 from .pedals import PedalAdapter
-from .postgres_sync import PostgresSync, SyncUnavailable
+from .postgres_sync import PostgresSync, SyncRejected, SyncUnavailable
 from .store import Conflict, Store
 
 LOCAL_ORIGINS = {f"http://{host}:{port}" for host in ("localhost","127.0.0.1") for port in (8000,5173,4173)}
@@ -276,6 +276,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             raise HTTPException(404, "Session not found.") from exc
         except SyncUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
+        except SyncRejected as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get("/api/integrity/{session_id}")
     async def integrity(session_id: str):
