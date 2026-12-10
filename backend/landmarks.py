@@ -31,7 +31,9 @@ class MediaPipeTasks:
         if kind == "face" and self._face is None:
             self._face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
                 base_options=python.BaseOptions(model_asset_path=str(path)), running_mode=vision.RunningMode.VIDEO,
-                output_face_blendshapes=True, num_faces=1))
+                # Camera 1 must surface a second face as an ambiguous driver
+                # assignment, not silently discard it before policy can see it.
+                output_face_blendshapes=True, num_faces=2))
         if kind == "hand" and self._hand is None:
             self._hand = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
                 base_options=python.BaseOptions(model_asset_path=str(path)), running_mode=vision.RunningMode.VIDEO,

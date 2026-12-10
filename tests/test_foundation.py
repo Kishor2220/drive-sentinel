@@ -12,6 +12,8 @@ from backend.app import create_app
 from backend.identity import ContinuousIdentity, Observation, VerificationTracker
 from backend.landmarks import MediaPipeTasks
 from backend.liveness import LivenessChallenge
+from backend.presentation import PresentationAttackDetector
+from backend.verification import UnifiedVerification
 from backend.intervention import ZoneMonitor
 from backend.pedals import PedalAdapter
 from backend.postgres_sync import PostgresSync, SyncRejected
@@ -201,6 +203,7 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(check.observe(self.liveness_points(closed=True))["state"], "awaiting_response")
         now[0] = 3
         self.assertEqual(check.observe(self.liveness_points())["state"], "completed")
+        self.assertEqual(check.tick(camera_available=True)["response_stage"], "completed")
         now[0] = 30
         self.assertEqual(check.tick(camera_available=False)["state"], "completed")
 
@@ -227,6 +230,8 @@ class FoundationTests(unittest.TestCase):
         app = create_app(self.temp.name, serve_ui=False)
         with TestClient(app) as client:
             session = client.post("/api/session/start").json()["session"]["id"]
+            app.state.identity_monitor.status = {"state":"matched", "confirmed":True, "candidate_id":"test", "advisory":True}
+            app.state.presentation_status = {"state":"live", "model_available":True, "advisory":True}
             self.assertEqual(client.post("/api/liveness/challenge").json()["state"], "preparing")
             app.state.liveness.state = "completed"
             app.state.update_liveness(app.state.liveness.tick(camera_available=False))
@@ -283,7 +288,7 @@ class FoundationTests(unittest.TestCase):
         with TestClient(create_app(self.temp.name, serve_ui=False)) as client:
             self.assertIsNone(client.get("/api/state").json()["session"])
             self.assertEqual(client.get("/api/state").json()["intervention"]["state"], "not_configured")
-            self.assertIn(client.post("/api/liveness/challenge").json()["challenge"], {"blink", "turn_head"})
+            self.assertEqual(client.post("/api/liveness/challenge").status_code, 409)
             self.assertEqual(client.post("/api/session/end").status_code, 409)
             self.assertEqual(client.post("/api/session/start", headers={"origin":"https://example.com"}).status_code, 403)
             current = client.post("/api/session/start").json()["session"]
@@ -312,6 +317,24 @@ class FoundationTests(unittest.TestCase):
             self.assertTrue(health["database"]["available"])
         with TestClient(create_app(self.temp.name, serve_ui=False)) as again:
             self.assertTrue(again.get("/api/integrity/"+current["id"]).json()["valid"])
+
+    def test_pad_unavailable_never_becomes_a_live_result(self):
+        status = PresentationAttackDetector(path=Path(self.temp.name) / "missing.onnx").observe(b"not-a-jpeg")
+        self.assertEqual((status["state"], status["model_available"], status["temporal_samples"]), ("unavailable", False, 0))
+
+    def test_unified_verification_requires_same_session_and_fresh_challenge(self):
+        now = [0.]
+        verify = UnifiedVerification(ttl_s=5, clock=lambda:now[0])
+        identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate"}
+        pad = {"state":"live"}
+        challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one"}
+        self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="one", track_id="track")["fully_verified"])
+        self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
+        self.assertIn("fresh", verify.status["reason"].lower())
+        challenge["session_id"] = "two"; challenge["challenge_id"] = "challenge-two"
+        self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
+        now[0] = 6
+        self.assertFalse(verify.tick()["fully_verified"])
 
     def test_websocket_pushes_shared_session_and_simulated_pedal(self):
         app = create_app(self.temp.name, serve_ui=False)

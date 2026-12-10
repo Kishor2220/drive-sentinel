@@ -18,7 +18,7 @@ class LivenessChallenge:
         self.timeout_s = float(timeout_s)
         self.preparation_s = float(preparation_s)
         self.clock, self.chooser = clock, chooser
-        self.challenge = self.challenge_id = None
+        self.challenge = self.challenge_id = self.session_id = None
         self.started = 0.0
         self.state = "not_started"
         self.baseline = None
@@ -56,14 +56,19 @@ class LivenessChallenge:
         fps = 0.0
         if len(self._samples) >= 2:
             fps = (len(self._samples) - 1) / max(self._samples[-1] - self._samples[0], 1e-6)
+        stage = ("completed" if self.state == "completed" else "timed_out" if self.state == "timed_out"
+                 else "unavailable" if self.state == "unavailable" else self.blink_phase if self.challenge == "blink"
+                 else "turning" if self.challenge else None)
         result = {
             "state": self.state,
             "challenge": self.challenge,
+            "challenge_id": self.challenge_id,
+            "session_id": self.session_id,
             "challenge_text": "Blink your eyes" if self.challenge == "blink" else "Turn your head" if self.challenge == "turn_head" else None,
             "timeout_s": int(self.timeout_s),
             "remaining_s": remaining,
             "progress": round(self.progress, 2),
-            "response_stage": self.blink_phase if self.challenge == "blink" else "turning" if self.challenge else None,
+            "response_stage": stage,
             "face_detected": self.face_detected,
             "camera_available": self.camera_available,
             "landmark_fps": round(fps, 1),
@@ -73,10 +78,11 @@ class LivenessChallenge:
             result["detail"] = detail
         return result
 
-    def begin(self, now=None):
+    def begin(self, now=None, session_id=None):
         now = self.clock() if now is None else now
         self.challenge = self.chooser(("blink", "turn_head"))
         self.challenge_id = secrets.token_urlsafe(8)
+        self.session_id = session_id
         self.started = now
         self.state, self.baseline, self.blink_phase = "preparing", None, "await_open"
         self.progress, self.face_detected = 0.0, False
@@ -84,11 +90,19 @@ class LivenessChallenge:
         return self._status(now)
 
     def reset(self):
-        self.challenge = self.challenge_id = self.baseline = None
+        self.challenge = self.challenge_id = self.session_id = self.baseline = None
         self.started, self.state, self.blink_phase, self.progress = 0.0, "not_started", "await_open", 0.0
         self.face_detected, self.camera_available = False, False
         self._samples.clear()
         return self._status()
+
+    def invalidate(self, detail="Observed driver face changed."):
+        """Discard a historical completion when its identity/track is no longer valid."""
+        if self.state != "not_started":
+            self.state = "not_started"
+            self.challenge = self.challenge_id = self.session_id = self.baseline = None
+            self.blink_phase, self.progress = "await_open", 0.0
+        return self._status(detail=detail)
 
     def unavailable(self, detail, now=None):
         if self.state in {"preparing", "awaiting_response"}:

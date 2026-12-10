@@ -18,6 +18,8 @@ from .evidence import Evidence
 from .identity import ContinuousIdentity, IdentityError, OpenCVIdentity
 from .landmarks import LandmarkError, MediaPipeTasks
 from .liveness import LivenessChallenge
+from .presentation import PresentationAttackDetector
+from .verification import UnifiedVerification
 from .intervention import ZoneMonitor
 from .pedals import PedalAdapter
 from .postgres_sync import PostgresSync, SyncRejected, SyncUnavailable
@@ -46,7 +48,7 @@ class CameraConfiguration(BaseModel):
     cabin: str = "off"
 
 
-def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, identity_engine=None):
+def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, identity_engine=None, presentation_detector=None):
     folder = Path(root or os.environ.get("DRIVE_SENTINEL_DATA", ".runtime"))
     listeners = set()
 
@@ -63,6 +65,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.evidence = evidence
             app.state.identity_engine = identity_engine or OpenCVIdentity()
             app.state.identity_monitor = ContinuousIdentity(app.state.store, app.state.identity_engine)
+            app.state.presentation = presentation_detector or PresentationAttackDetector()
+            app.state.presentation_status = app.state.presentation.availability() | {"advisory":True, "temporal_samples":0}
+            app.state.verification = UnifiedVerification()
             app.state.landmarks = MediaPipeTasks()
             app.state.liveness = LivenessChallenge()
             app.state.liveness_status = app.state.liveness.tick(camera_available=False)
@@ -84,7 +89,13 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.pedal_adapter = PedalAdapter(lambda pedal, pressed, source, now: setattr(app.state, "last_pedal_state", evidence.pedal(pedal, pressed, source, now)))
             def on_frame(frame):
                 evidence.record(frame)
-                app.state.identity_monitor.observe_frame(frame)
+                identity_status = app.state.identity_monitor.observe_frame(frame)
+                if frame.camera == "driver":
+                    app.state.presentation_status = app.state.presentation.observe(frame.jpeg)
+                    # A completed action belongs to the face that completed it;
+                    # any mismatch/uncertainty after that point discards it.
+                    if identity_status and identity_status.get("state") != "matched":
+                        update_liveness(app.state.liveness.invalidate("Driver identity or face continuity changed."))
                 if frame.camera == "driver" and app.state.liveness.state in {"preparing", "awaiting_response"}:
                     try:
                         result = app.state.landmarks.face(frame.jpeg, frame.received_ns // 1_000_000)
@@ -104,6 +115,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 while True:
                     await asyncio.sleep(.10)
                     update_liveness(app.state.liveness.tick(camera_available=cameras.get_latest("driver") is not None))
+                    app.state.verification.tick()
                     if evidence.flush():
                         changed()
 
@@ -146,6 +158,11 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.identity_monitor.driver_unavailable()
         state["identity"] = app.state.identity_monitor.status
         state["liveness"] = app.state.liveness_status
+        active = app.state.store.current()
+        session_id = active["id"] if active and active["status"] == "running" else None
+        state["presentation_attack"] = app.state.presentation_status
+        state["verification"] = app.state.verification.update(identity=state["identity"], liveness=state["liveness"],
+                                                                pad=state["presentation_attack"], session_id=session_id)
         state["intervention"] = app.state.intervention_status
         state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
         return state
@@ -167,7 +184,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     async def health():
         db_path = folder / "sessions.sqlite3"
         return {"status":"ok", "advisory":True, "websocket_clients":len(listeners), "cameras":app.state.cameras.state(),
-                "models":{"face":app.state.landmarks.face_model.is_file(), "hand":app.state.landmarks.hand_model.is_file()},
+                "models":{"face":app.state.landmarks.face_model.is_file(), "hand":app.state.landmarks.hand_model.is_file(),
+                          "presentation_attack":app.state.presentation.availability()},
                 "database":{"available":db_path.exists(), "bytes":db_path.stat().st_size if db_path.exists() else 0},
                 "storage":{"runtime_bytes":sum(path.stat().st_size for path in folder.glob("*") if path.is_file())},
                 "synchronization":{"configured":bool(os.environ.get("DRIVE_SENTINEL_POSTGRES_DSN")), "driver_available":__import__("importlib").util.find_spec("psycopg") is not None}}
@@ -187,6 +205,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     async def select_identity_candidate(candidate_id: str):
         try:
             app.state.identity_monitor.select(candidate_id)
+            app.state.presentation.reset()
+            app.state.liveness_status = app.state.liveness.invalidate("Candidate selection changed.")
+            app.state.verification.reset("Candidate selection changed.", candidate_id=candidate_id)
             changed()
             return app.state.identity_monitor.status
         except KeyError as exc:
@@ -194,7 +215,14 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
 
     @app.post("/api/liveness/challenge")
     async def begin_liveness():
-        app.state.liveness_status = app.state.liveness.begin()
+        active = app.state.store.current()
+        if not active or active["status"] != "running":
+            raise HTTPException(409, "Start or resume a session before beginning an active liveness challenge.")
+        if app.state.identity_monitor.status.get("state") != "matched" or not app.state.identity_monitor.status.get("confirmed"):
+            raise HTTPException(409, "Current driver identity must be confirmed before an active liveness challenge.")
+        if app.state.presentation_status.get("state") != "live":
+            raise HTTPException(409, "Presentation-attack check must be live before an active liveness challenge.")
+        app.state.liveness_status = app.state.liveness.begin(session_id=active["id"])
         app.state.liveness_terminal_audit = None
         app.state.store.record_liveness(app.state.liveness_status)
         changed()
@@ -265,6 +293,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             if action in {"start", "end"}:
                 app.state.liveness_status = app.state.liveness.reset()
                 app.state.liveness_terminal_audit = None
+                app.state.presentation.reset()
+                app.state.presentation_status = app.state.presentation.availability() | {"advisory":True, "temporal_samples":0}
+                app.state.verification.reset("Session started or ended.")
             changed()
             return snapshot(current)
         except Conflict as exc:
