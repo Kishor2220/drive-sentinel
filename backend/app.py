@@ -1,5 +1,6 @@
 import asyncio
 import os
+import threading
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -72,6 +73,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.presentation_status = app.state.presentation.availability() | {"advisory":True, "temporal_samples":0}
             app.state.verification = UnifiedVerification()
             app.state.driver_tracker = DriverFaceTracker()
+            app.state.camera_security_lock = threading.RLock()
             app.state.driver_face_status = {"state":"face_absent", "advisory":True}
             app.state.landmarks = MediaPipeTasks()
             app.state.liveness = LivenessChallenge()
@@ -95,30 +97,38 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             def on_frame(frame):
                 evidence.record(frame)
                 if frame.camera == "driver":
-                    inspection = None
-                    try:
-                        if hasattr(app.state.identity_engine, "inspect_jpeg"):
-                            inspection = app.state.identity_engine.inspect_jpeg(frame.jpeg)
-                            app.state.driver_face_status = app.state.driver_tracker.update(
-                                [list(map(float, face[:4])) for face in inspection["faces"]], inspection["width"], inspection["height"])
-                        else:
-                            app.state.driver_face_status = {"state":"driver_face", "track_id":"test-adapter", "advisory":True}
-                        if app.state.driver_face_status["state"] != "driver_face":
-                            identity_status = app.state.identity_monitor.reset(app.state.driver_face_status["state"], detail="Driver face assignment is ambiguous or unavailable.")
-                            app.state.presentation_status = app.state.presentation.unavailable("Driver face assignment is ambiguous or unavailable.")
-                        else:
-                            identity_status = app.state.identity_monitor.observe_frame(frame, inspection, app.state.driver_face_status.get("track_id"))
-                            active = app.state.store.current()
-                            app.state.presentation_status = app.state.presentation.observe(frame.jpeg, app.state.driver_face_status.get("box_pixels"),
-                                candidate_id=app.state.identity_monitor.candidate_id, session_id=active["id"] if active and active["status"] == "running" else None,
-                                track_id=app.state.driver_face_status.get("track_id"))
-                    except IdentityError as exc:
-                        identity_status = app.state.identity_monitor.reset("uncertain", detail=str(exc))
-                        app.state.presentation_status = app.state.presentation.unavailable(str(exc))
+                    with app.state.camera_security_lock:
+                        inspection = None
+                        try:
+                            if hasattr(app.state.identity_engine, "inspect_jpeg"):
+                                inspection = app.state.identity_engine.inspect_jpeg(frame.jpeg)
+                                app.state.driver_face_status = app.state.driver_tracker.update(
+                                    [list(map(float, face[:4])) for face in inspection["faces"]], inspection["width"], inspection["height"])
+                            else:
+                                app.state.driver_face_status = {"state":"driver_face", "track_id":"test-adapter", "advisory":True}
+                            if app.state.driver_face_status["state"] != "driver_face":
+                                identity_status = app.state.identity_monitor.reset(app.state.driver_face_status["state"], detail="Driver face assignment is ambiguous or unavailable.")
+                                app.state.presentation_status = app.state.presentation.unavailable("Driver face assignment is ambiguous or unavailable.")
+                            else:
+                                previous_track = app.state.identity_monitor.status.get("track_id")
+                                if previous_track and previous_track != app.state.driver_face_status.get("track_id"):
+                                    identity_status = app.state.identity_monitor.reset("driver_face_changed", detail="A different driver face was tracked.")
+                                    app.state.presentation.reset()
+                                    update_liveness(app.state.liveness.invalidate("Tracked driver face changed."))
+                                identity_status = app.state.identity_monitor.observe_frame(frame, inspection, app.state.driver_face_status.get("track_id"))
+                                active = app.state.store.current()
+                                app.state.presentation_status = app.state.presentation.observe(frame.jpeg, app.state.driver_face_status.get("box_pixels"),
+                                    candidate_id=app.state.identity_monitor.candidate_id, session_id=active["id"] if active and active["status"] == "running" else None,
+                                    track_id=app.state.driver_face_status.get("track_id"))
+                        except IdentityError as exc:
+                            identity_status = app.state.identity_monitor.reset("uncertain", detail=str(exc))
+                            app.state.presentation_status = app.state.presentation.unavailable(str(exc))
                     # A completed action belongs to the face that completed it;
                     # any mismatch/uncertainty after that point discards it.
                     if identity_status and identity_status.get("state") != "matched":
                         update_liveness(app.state.liveness.invalidate("Driver identity or face continuity changed."))
+                    if app.state.presentation_status.get("state") in {"suspected_spoof", "unavailable"}:
+                        update_liveness(app.state.liveness.invalidate("Presentation-attack evidence is unavailable or suspicious."))
                 if frame.camera == "driver" and app.state.liveness.state in {"preparing", "awaiting_response"}:
                     try:
                         result = app.state.landmarks.face(frame.jpeg, frame.received_ns // 1_000_000)

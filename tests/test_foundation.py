@@ -341,7 +341,7 @@ class FoundationTests(unittest.TestCase):
         now = [0.]
         verify = UnifiedVerification(ttl_s=5, clock=lambda:now[0])
         identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate"}
-        pad = {"state":"live", "candidate_id":"candidate", "session_id":"one", "track_id":"track"}
+        pad = {"state":"live", "candidate_id":"candidate", "session_id":"one", "track_id":"track", "observed_at":0.}
         challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
         self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="one", track_id="track")["fully_verified"])
         self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
@@ -350,8 +350,19 @@ class FoundationTests(unittest.TestCase):
         self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         now[0] = 6
         self.assertFalse(verify.tick()["fully_verified"])
+        pad["observed_at"] = now[0]
         self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         self.assertIn("expired", verify.status["reason"].lower())
+
+    def test_unified_verification_rejects_stale_pad_observation(self):
+        now = [5.]
+        verify = UnifiedVerification(clock=lambda:now[0], pad_max_age_s=2)
+        identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate"}
+        pad = {"state":"live", "candidate_id":"candidate", "session_id":"one", "track_id":"track", "observed_at":0.}
+        challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
+        status = verify.update(identity=identity, liveness=challenge, pad=pad, session_id="one", track_id="track")
+        self.assertFalse(status["fully_verified"])
+        self.assertIn("stale", status["reason"].lower())
 
     def test_websocket_pushes_shared_session_and_simulated_pedal(self):
         app = create_app(self.temp.name, serve_ui=False)

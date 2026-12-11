@@ -4,8 +4,8 @@ import time
 
 
 class UnifiedVerification:
-    def __init__(self, ttl_s=30, clock=time.monotonic):
-        self.ttl_s, self.clock = float(ttl_s), clock
+    def __init__(self, ttl_s=30, pad_max_age_s=2, clock=time.monotonic):
+        self.ttl_s, self.pad_max_age_s, self.clock = float(ttl_s), float(pad_max_age_s), clock
         self._consumed_challenges = set()
         self.reset("not_started")
 
@@ -25,6 +25,9 @@ class UnifiedVerification:
         if pad.get("state") != "live":
             reason = "Presentation-attack check is unavailable." if pad.get("state") == "unavailable" else "Presentation attack is suspected." if pad.get("state") == "suspected_spoof" else "Presentation-attack result is not yet conclusive."
             return self.reset(reason, candidate_id=candidate, session_id=session_id)
+        observed_at = pad.get("observed_at")
+        if not isinstance(observed_at, (int, float)) or now - observed_at > self.pad_max_age_s or observed_at > now:
+            return self.reset("Presentation-attack evidence is stale; wait for a current driver-camera observation.", candidate_id=candidate, session_id=session_id)
         if liveness.get("state") != "completed":
             return self.reset("A fresh active liveness challenge is required.", candidate_id=candidate, session_id=session_id)
         if liveness.get("session_id") != session_id:

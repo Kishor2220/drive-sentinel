@@ -68,3 +68,6 @@ calibrated by lowering identity thresholds. Deepfakes, injected camera streams,
 masks, occluded/partial faces, and pose beyond model limits remain unresolved
 risks. Until an approved artifact and physical validation are available,
 unavailable PAD is expected and blocks full verification.
+## Freshness and continuity safeguards
+
+Every PAD result is bound to the selected candidate, active session, and tracked driver face. A cached score is discarded when any of those bindings changes. Unified advisory verification accepts a live PAD observation only while it is less than two seconds old. A driver-face substitution, an ambiguous driver-zone assignment, camera loss, suspected spoofing, or unavailable PAD invalidates a current liveness challenge and prevents a previous challenge from renewing a verification lease.

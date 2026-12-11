@@ -7,6 +7,7 @@ for classes 0 and 2, so Drive Sentinel reports their sum as suspected spoof.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -44,6 +45,7 @@ class PresentationAttackDetector:
         self.samples, self.threshold, self.interval_s = max(2, int(samples)), float(threshold), float(interval_s)
         self._nets, self._scores = {}, deque(maxlen=self.samples)
         self._last_at, self._last_status = 0.0, None
+        self._binding, self._lock = None, threading.RLock()
 
     def availability(self):
         entries = self.configuration.get("models", [])
@@ -57,7 +59,9 @@ class PresentationAttackDetector:
         return {"state":"available", "model_available":True, "models":verified, "source_revision":self.configuration.get("source_revision"),
                 "class_mapping":"class 1 = real; classes 0 and 2 = spoof (upstream subtype unspecified)"}
 
-    def reset(self): self._scores.clear(); self._last_at = 0.0; self._last_status = None
+    def reset(self):
+        with self._lock:
+            self._scores.clear(); self._last_at = 0.0; self._last_status = None; self._binding = None
 
     def unavailable(self, detail):
         self.reset(); self._last_status = self.availability() | {"state":"unavailable", "advisory":True, "temporal_samples":0, "detail":detail}
@@ -81,34 +85,37 @@ class PresentationAttackDetector:
         return crop
 
     def observe(self, jpeg, box, *, candidate_id=None, session_id=None, track_id=None):
-        now = time.monotonic()
-        if self._last_status is not None and now - self._last_at < self.interval_s: return self._last_status
-        available = self.availability()
-        if not available["model_available"]:
-            self._last_status = available | {"advisory":True, "temporal_samples":0}; self._last_at = now
-            return self._last_status
-        if not box: return self.unavailable("A single tracked driver face is required for presentation-attack detection.")
-        try:
-            import cv2
-            import numpy as np
-            image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
-            if image is None: raise ValueError("Camera JPEG could not be decoded.")
-            rows = []
-            for entry in self.configuration["models"]:
-                crop = self._crop(image, box, entry.get("scale", 1.0))
-                blob = cv2.dnn.blobFromImage(crop, 1 / 255.0, (80, 80), swapRB=False, crop=False)
-                path = str(entry["path"]); net = self._nets.get(path)
-                if net is None: net = self._nets.setdefault(path, cv2.dnn.readNetFromONNX(path))
-                net.setInput(blob); logits = net.forward().reshape(-1).astype(float)
-                if len(logits) != 3: raise ValueError("PAD model must expose exactly three official MiniFASNet logits.")
-                exp = np.exp(logits - max(logits)); rows.append(exp / max(float(exp.sum()), 1e-12))
-            probs = np.mean(rows, axis=0); self._scores.append(tuple(float(v) for v in probs))
-            mean = [sum(row[index] for row in self._scores) / len(self._scores) for index in range(3)]
-            live, spoof = mean[1], mean[0] + mean[2]
-            state = "live" if len(self._scores) >= self.samples and live >= self.threshold else ("suspected_spoof" if len(self._scores) >= self.samples and spoof >= self.threshold else "uncertain")
-            self._last_status = available | {"state":state, "advisory":True, "temporal_samples":len(self._scores), "live_probability":round(live,4),
-                "spoof_probability":round(spoof,4), "candidate_id":candidate_id, "session_id":session_id, "track_id":track_id,
-                "face_crop":"expanded_driver_face", "observed_at":now}
-            self._last_at = now
-            return self._last_status
-        except Exception as exc: return self.unavailable("Presentation-attack inference unavailable: " + str(exc))
+        binding, now = (candidate_id, session_id, track_id), time.monotonic()
+        with self._lock:
+            if self._binding is not None and self._binding != binding: self.reset()
+            self._binding = binding
+            if self._last_status is not None and now - self._last_at < self.interval_s: return self._last_status
+            available = self.availability()
+            if not available["model_available"]:
+                self._last_status = available | {"advisory":True, "temporal_samples":0}; self._last_at = now
+                return self._last_status
+            if not box: return self.unavailable("A single tracked driver face is required for presentation-attack detection.")
+            try:
+                import cv2
+                import numpy as np
+                image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if image is None: raise ValueError("Camera JPEG could not be decoded.")
+                rows = []
+                for entry in self.configuration["models"]:
+                    crop = self._crop(image, box, entry.get("scale", 1.0))
+                    blob = cv2.dnn.blobFromImage(crop, 1 / 255.0, (80, 80), swapRB=False, crop=False)
+                    path = str(entry["path"]); net = self._nets.get(path)
+                    if net is None: net = self._nets.setdefault(path, cv2.dnn.readNetFromONNX(path))
+                    net.setInput(blob); logits = net.forward().reshape(-1).astype(float)
+                    if len(logits) != 3: raise ValueError("PAD model must expose exactly three official MiniFASNet logits.")
+                    exp = np.exp(logits - max(logits)); rows.append(exp / max(float(exp.sum()), 1e-12))
+                probs = np.mean(rows, axis=0); self._scores.append(tuple(float(v) for v in probs))
+                mean = [sum(row[index] for row in self._scores) / len(self._scores) for index in range(3)]
+                live, spoof = mean[1], mean[0] + mean[2]
+                state = "live" if len(self._scores) >= self.samples and live >= self.threshold else ("suspected_spoof" if len(self._scores) >= self.samples and spoof >= self.threshold else "uncertain")
+                self._last_status = available | {"state":state, "advisory":True, "temporal_samples":len(self._scores), "live_probability":round(live,4),
+                    "spoof_probability":round(spoof,4), "candidate_id":candidate_id, "session_id":session_id, "track_id":track_id,
+                    "face_crop":"expanded_driver_face", "observed_at":now}
+                self._last_at = now
+                return self._last_status
+            except Exception as exc: return self.unavailable("Presentation-attack inference unavailable: " + str(exc))

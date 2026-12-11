@@ -30,13 +30,13 @@ class DriverFaceTracker:
         if not inside:
             self._box = None
             return {"state":"face_absent", "track_id":None, "roi":self.roi, "faces":len(normalized), "advisory":True}
-        if len(inside) != 1 or len(normalized) != 1:
+        if len(inside) != 1:
             self._box = None
             return {"state":"ambiguous_multiple_faces", "track_id":None, "roi":self.roi, "faces":len(normalized), "advisory":True}
         box = inside[0]
         if self._box is None or self._iou(self._box, box) < .25: self._track += 1
         self._box = box
-        return {"state":"driver_face", "track_id":"driver-"+str(self._track), "roi":self.roi, "faces":1,
-                "box":box, "box_pixels":boxes[0], "advisory":True}
+        return {"state":"driver_face", "track_id":"driver-"+str(self._track), "roi":self.roi, "faces":len(normalized),
+                "additional_faces":max(0, len(normalized)-1), "box":box, "box_pixels":boxes[normalized.index(box)], "advisory":True}
 
     def reset(self): self._box = None

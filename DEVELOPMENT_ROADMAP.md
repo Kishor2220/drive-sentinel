@@ -11,6 +11,8 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] M4 bounded continuous identity, advisory liveness state machine (20-second countdown, normalized blink and relative head-turn checks), session-scoped audit, candidate-change reset, stale-camera reset, and readable dashboard status.
 - [x] M5 advisory cabin hand-zone detection with consecutive-frame confirmation and explicit uncertain ownership.
 - [x] M6 debounced simulated pedal adapter integrated with evidence association.
+- [x] Camera 1 security hardening: face-zone continuity tracking, candidate/session/track-bound MiniFASNet PAD, multi-step liveness, and a short-lived unified advisory verification lease.
+- [x] Camera 1 freshness hardening: PAD cache invalidates across a candidate, session, or face-track change; stale PAD observations cannot renew verification; suspicious or unavailable PAD invalidates an in-progress liveness challenge.
 
 ## Completed software scope
 
@@ -18,12 +20,13 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] M8 optional PostgreSQL event replication, idempotent upserts, and refusal of running or unverified reports.
 - [x] M9 signed-chain, checkpoint, evidence-tamper, crash-recovery, and report integrity checks.
 - [x] M10 unified React dashboard with candidate selection, identity/liveness diagnostics, camera panels, event viewer, and advisory labels.
-- [x] M11 JSON examiner reports and local signed integrity status. PDF output is deliberately not generated because the authoritative JSON report avoids an unverified rendering layer.
+- [x] M11 JSON and locally generated PDF examiner reports with signed integrity status.
 - [x] M12 Windows launch scripts, documentation, automated regression coverage, build verification, and package workflow.
 
 ## Pending external validation
 
 - [ ] M4/M5 real-camera and liveness regressions on the target hardware.
+- [ ] Camera 1 PAD replay/print-attack validation using the installed model and the target driver camera. Software checks are advisory and do not establish physical replay protection.
 - [ ] Optional local PostgreSQL connectivity exercise using user-managed credentials.
 
 ## Physical validation (does not block software work)
