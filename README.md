@@ -23,9 +23,9 @@ The redesigned local console uses a persistent command-center sidebar with Overv
 
 ## Liveness challenge
 
-Select **Start new liveness challenge** in the dashboard. The locally selected instruction is shown as either **Blink your eyes** or **Turn your head**, together with a live 20-second countdown, state, response progress, face/camera availability, and landmark processing rate. Blink scoring requires an open → closed → open sequence using normalized eye aspect ratio; head-turn scoring uses the nose location relative to the eye corners, not an absolute screen coordinate. Start, completion, and timeout are advisory audit events during an active session. Completed remains visible until another challenge or session reset.
+Select **Start new liveness challenge** in the dashboard. The locally randomized two-step sequence uses **Blink your eyes** and **Turn your head**, together with a live 20-second countdown, state, response progress, face/camera availability, and landmark processing rate. Blink scoring requires an open → closed → open sequence using normalized eye aspect ratio; head-turn scoring uses the nose location relative to the eye corners, not an absolute screen coordinate. Start, completion, and timeout are advisory audit events during an active session. Completed remains visible until another challenge or session reset.
 
-These checks are not certified presentation-attack detection and have not passed physical hardware validation. Missing faces or a disconnected driver camera continue the countdown so a challenge cannot remain pending indefinitely.
+Camera 1 also runs a local verified MiniFASNet presentation-attack ensemble on the tracked, expanded driver-face crop. Its result is bound to the candidate, session, and face track, and stale results cannot renew unified verification. PAD and liveness are not certified and have not passed physical replay/print validation. Missing faces or a disconnected driver camera continue the countdown so a challenge cannot remain pending indefinitely.
 
 ## Milestone 1 still works
 
