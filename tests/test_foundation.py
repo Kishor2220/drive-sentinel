@@ -14,6 +14,7 @@ from backend.landmarks import MediaPipeTasks
 from backend.liveness import LivenessChallenge
 from backend.presentation import PresentationAttackDetector
 from backend.verification import UnifiedVerification
+from backend.driver_zone import DriverFaceTracker
 from backend.intervention import ZoneMonitor
 from backend.pedals import PedalAdapter
 from backend.postgres_sync import PostgresSync, SyncRejected
@@ -215,6 +216,20 @@ class FoundationTests(unittest.TestCase):
         result = check.observe(self.liveness_points(nose_x=.46))
         self.assertEqual((result["state"], result["progress"]), ("completed", 1.0))
 
+    def test_default_liveness_uses_two_ordered_steps(self):
+        check = LivenessChallenge()
+        status = check.begin()
+        self.assertEqual((len(status["steps"]), status["step_index"]), (2, 1))
+        self.assertEqual(set(status["steps"]), {"blink", "turn_head"})
+
+    def test_driver_zone_rejects_ambiguous_and_retracks_substitution(self):
+        tracker = DriverFaceTracker()
+        first = tracker.update([[100, 80, 120, 120]], 640, 480)
+        self.assertEqual(first["state"], "driver_face")
+        self.assertEqual(tracker.update([[100, 80, 120, 120], [350, 80, 100, 100]], 640, 480)["state"], "ambiguous_multiple_faces")
+        second = tracker.update([[350, 80, 120, 120]], 640, 480)
+        self.assertNotEqual(first["track_id"], second["track_id"])
+
     def test_liveness_times_out_without_face_or_camera_frames(self):
         now = [0.]
         check = LivenessChallenge(clock=lambda:now[0], chooser=lambda _: "blink", preparation_s=1)
@@ -319,22 +334,24 @@ class FoundationTests(unittest.TestCase):
             self.assertTrue(again.get("/api/integrity/"+current["id"]).json()["valid"])
 
     def test_pad_unavailable_never_becomes_a_live_result(self):
-        status = PresentationAttackDetector(path=Path(self.temp.name) / "missing.onnx").observe(b"not-a-jpeg")
+        status = PresentationAttackDetector(configuration={"models":[{"path":str(Path(self.temp.name) / "missing.onnx"), "sha256":"0"*64}]}).observe(b"not-a-jpeg", None)
         self.assertEqual((status["state"], status["model_available"], status["temporal_samples"]), ("unavailable", False, 0))
 
     def test_unified_verification_requires_same_session_and_fresh_challenge(self):
         now = [0.]
         verify = UnifiedVerification(ttl_s=5, clock=lambda:now[0])
         identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate"}
-        pad = {"state":"live"}
-        challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one"}
+        pad = {"state":"live", "candidate_id":"candidate", "session_id":"one", "track_id":"track"}
+        challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
         self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="one", track_id="track")["fully_verified"])
         self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         self.assertIn("fresh", verify.status["reason"].lower())
-        challenge["session_id"] = "two"; challenge["challenge_id"] = "challenge-two"
+        challenge["session_id"] = "two"; challenge["challenge_id"] = "challenge-two"; pad["session_id"] = "two"
         self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         now[0] = 6
         self.assertFalse(verify.tick()["fully_verified"])
+        self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
+        self.assertIn("expired", verify.status["reason"].lower())
 
     def test_websocket_pushes_shared_session_and_simulated_pedal(self):
         app = create_app(self.temp.name, serve_ui=False)

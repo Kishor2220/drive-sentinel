@@ -12,7 +12,7 @@ Updated: 2026-12-08
 
 ## Automated evidence
 
-The current local regression suite contains 42 Python tests and 12 frontend tests. It covers session integrity, camera worker lifecycle, evidence persistence/tampering, WebSocket teardown, continuous identity lifecycle, liveness state transitions, candidate controls, calibration math/replay, optional sync validation, dashboard navigation, control guards, safe API error messages, Camera 1 PAD-unavailable fail-closed behavior, and session-bound verification expiry. The production Vite dashboard is built from `ui/` during verification and by GitHub Actions.
+The current local regression suite contains 44 Python tests and 12 frontend tests. It covers session integrity, camera worker lifecycle, evidence persistence/tampering, WebSocket teardown, continuous identity lifecycle, liveness state transitions, candidate controls, calibration math/replay, optional sync validation, dashboard navigation, control guards, safe API error messages, Camera 1 PAD-unavailable fail-closed behavior, session-bound verification expiry, randomized multi-step ordering, and driver-zone ambiguity/substitution handling. The production Vite dashboard is built from `ui/` during verification and by GitHub Actions.
 
 ## Physical validation status
 

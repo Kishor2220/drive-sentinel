@@ -34,6 +34,7 @@ class OpenCVIdentity:
         self.threshold = float(os.environ.get("DRIVE_SENTINEL_FACE_THRESHOLD", threshold))
         if not 0 < self.threshold < 1:
             raise IdentityError("Face threshold must be between zero and one.")
+        self._cached_models = None
 
     def _models(self):
         if not self.detector_path.is_file() or not self.recognizer_path.is_file():
@@ -42,7 +43,9 @@ class OpenCVIdentity:
             import cv2
         except ImportError as exc:
             raise IdentityError("OpenCV is required for local face processing.") from exc
-        return cv2, cv2.FaceDetectorYN.create(str(self.detector_path), "", (320, 320)), cv2.FaceRecognizerSF.create(str(self.recognizer_path), "")
+        if self._cached_models is None:
+            self._cached_models = (cv2, cv2.FaceDetectorYN.create(str(self.detector_path), "", (320, 320)), cv2.FaceRecognizerSF.create(str(self.recognizer_path), ""))
+        return self._cached_models
 
     @staticmethod
     def decode(image_b64):
@@ -57,14 +60,22 @@ class OpenCVIdentity:
             raise IdentityError("Image could not be decoded.")
         return image
 
-    def observe(self, image_b64):
-        image = self.decode(image_b64)
+    def inspect_jpeg(self, jpeg):
+        try:
+            import cv2, numpy as np
+            image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+        except Exception as exc: raise IdentityError("Camera JPEG could not be decoded.") from exc
+        if image is None: raise IdentityError("Camera JPEG could not be decoded.")
+        cv2, detector, _ = self._models(); h, w = image.shape[:2]; detector.setInputSize((w, h)); _, faces = detector.detect(image)
+        return {"image":image, "faces":[] if faces is None else faces, "width":w, "height":h}
+
+    def _observe_image(self, image, faces=None):
         cv2, detector, recognizer = self._models()
         h, w = image.shape[:2]
         if min(h, w) < 112:
             raise IdentityError("Face image is too small; use at least 112 pixels on each side.")
-        detector.setInputSize((w, h))
-        _, faces = detector.detect(image)
+        if faces is None:
+            detector.setInputSize((w, h)); _, faces = detector.detect(image)
         count = 0 if faces is None else len(faces)
         if count != 1:
             raise IdentityError("Exactly one face must be visible for enrollment or authentication.")
@@ -77,7 +88,14 @@ class OpenCVIdentity:
             raise IdentityError("Image is too blurred; keep the camera steady and refocus.")
         aligned = recognizer.alignCrop(image, face)
         feature = recognizer.feature(aligned).flatten().astype(float).tolist()
-        return Observation(feature, {"faces": count, "brightness": round(brightness, 1), "sharpness": round(sharpness, 1)})
+        return Observation(feature, {"faces": count, "brightness": round(brightness, 1), "sharpness": round(sharpness, 1),
+                                     "box": [round(float(value), 2) for value in face[:4]], "width":w, "height":h})
+
+    def observe(self, image_b64): return self._observe_image(self.decode(image_b64))
+
+    def observe_jpeg(self, jpeg, inspection=None):
+        inspection = inspection or self.inspect_jpeg(jpeg)
+        return self._observe_image(inspection["image"], inspection["faces"])
 
     def similarity(self, reference, probe):
         import numpy as np
@@ -168,15 +186,15 @@ class ContinuousIdentity:
                               detail="The selected candidate was deleted.", audit_candidate_id=candidate_id)
         return None
 
-    def observe_frame(self, frame):
+    def observe_frame(self, frame, inspection=None, track_id=None):
         if frame.camera != "driver" or not self.candidate_id or time.monotonic() - self.last_at < self.interval_s:
             return None
         self.last_at = time.monotonic()
         try:
-            probe = self.engine.observe(base64.b64encode(frame.jpeg).decode())
+            probe = self.engine.observe_jpeg(frame.jpeg, inspection) if hasattr(self.engine, "observe_jpeg") else self.engine.observe(base64.b64encode(frame.jpeg).decode())
             score = max(self.engine.similarity(vector, probe.embedding) for vector in self.store.enrollment_vectors(self.candidate_id))
             state = "matched" if score >= self.engine.threshold else "mismatch"
-            self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "advisory":True}
+            self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "quality":probe.quality, "track_id":track_id, "advisory":True}
         except IdentityError as exc:
             self.status = self.tracker.record("uncertain") | {"candidate_id":self.candidate_id, "detail":str(exc), "advisory":True}
         self._record_transition()

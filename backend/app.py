@@ -18,8 +18,9 @@ from .evidence import Evidence
 from .identity import ContinuousIdentity, IdentityError, OpenCVIdentity
 from .landmarks import LandmarkError, MediaPipeTasks
 from .liveness import LivenessChallenge
-from .presentation import PresentationAttackDetector
+from .presentation import PresentationAttackDetector, load_configuration
 from .verification import UnifiedVerification
+from .driver_zone import DriverFaceTracker
 from .intervention import ZoneMonitor
 from .pedals import PedalAdapter
 from .postgres_sync import PostgresSync, SyncRejected, SyncUnavailable
@@ -65,9 +66,13 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.evidence = evidence
             app.state.identity_engine = identity_engine or OpenCVIdentity()
             app.state.identity_monitor = ContinuousIdentity(app.state.store, app.state.identity_engine)
-            app.state.presentation = presentation_detector or PresentationAttackDetector()
+            app.state.presentation_config_path = folder / "presentation_attack.json"
+            app.state.presentation = presentation_detector or PresentationAttackDetector(load_configuration(app.state.presentation_config_path))
+            app.state.presentation_config_path.write_text(__import__("json").dumps(app.state.presentation.configuration, indent=2), encoding="utf-8")
             app.state.presentation_status = app.state.presentation.availability() | {"advisory":True, "temporal_samples":0}
             app.state.verification = UnifiedVerification()
+            app.state.driver_tracker = DriverFaceTracker()
+            app.state.driver_face_status = {"state":"face_absent", "advisory":True}
             app.state.landmarks = MediaPipeTasks()
             app.state.liveness = LivenessChallenge()
             app.state.liveness_status = app.state.liveness.tick(camera_available=False)
@@ -89,9 +94,27 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.pedal_adapter = PedalAdapter(lambda pedal, pressed, source, now: setattr(app.state, "last_pedal_state", evidence.pedal(pedal, pressed, source, now)))
             def on_frame(frame):
                 evidence.record(frame)
-                identity_status = app.state.identity_monitor.observe_frame(frame)
                 if frame.camera == "driver":
-                    app.state.presentation_status = app.state.presentation.observe(frame.jpeg)
+                    inspection = None
+                    try:
+                        if hasattr(app.state.identity_engine, "inspect_jpeg"):
+                            inspection = app.state.identity_engine.inspect_jpeg(frame.jpeg)
+                            app.state.driver_face_status = app.state.driver_tracker.update(
+                                [list(map(float, face[:4])) for face in inspection["faces"]], inspection["width"], inspection["height"])
+                        else:
+                            app.state.driver_face_status = {"state":"driver_face", "track_id":"test-adapter", "advisory":True}
+                        if app.state.driver_face_status["state"] != "driver_face":
+                            identity_status = app.state.identity_monitor.reset(app.state.driver_face_status["state"], detail="Driver face assignment is ambiguous or unavailable.")
+                            app.state.presentation_status = app.state.presentation.unavailable("Driver face assignment is ambiguous or unavailable.")
+                        else:
+                            identity_status = app.state.identity_monitor.observe_frame(frame, inspection, app.state.driver_face_status.get("track_id"))
+                            active = app.state.store.current()
+                            app.state.presentation_status = app.state.presentation.observe(frame.jpeg, app.state.driver_face_status.get("box_pixels"),
+                                candidate_id=app.state.identity_monitor.candidate_id, session_id=active["id"] if active and active["status"] == "running" else None,
+                                track_id=app.state.driver_face_status.get("track_id"))
+                    except IdentityError as exc:
+                        identity_status = app.state.identity_monitor.reset("uncertain", detail=str(exc))
+                        app.state.presentation_status = app.state.presentation.unavailable(str(exc))
                     # A completed action belongs to the face that completed it;
                     # any mismatch/uncertainty after that point discards it.
                     if identity_status and identity_status.get("state") != "matched":
@@ -99,7 +122,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 if frame.camera == "driver" and app.state.liveness.state in {"preparing", "awaiting_response"}:
                     try:
                         result = app.state.landmarks.face(frame.jpeg, frame.received_ns // 1_000_000)
-                        update_liveness(app.state.liveness.observe(result.face_landmarks[0] if result.face_landmarks else None,
+                        points = result.face_landmarks[0] if len(result.face_landmarks) == 1 and app.state.driver_face_status.get("state") == "driver_face" else None
+                        update_liveness(app.state.liveness.observe(points,
                                                                      camera_available=True))
                     except LandmarkError as exc:
                         update_liveness(app.state.liveness.unavailable(str(exc)))
@@ -156,13 +180,18 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
         # A missing or stale frame cannot carry a prior positive assertion.
         if app.state.cameras.get_latest("driver") is None:
             app.state.identity_monitor.driver_unavailable()
+            app.state.driver_tracker.reset()
+            app.state.driver_face_status = {"state":"camera_unavailable", "advisory":True}
+            app.state.presentation_status = app.state.presentation.unavailable("No fresh driver-camera frame is available.")
         state["identity"] = app.state.identity_monitor.status
         state["liveness"] = app.state.liveness_status
         active = app.state.store.current()
         session_id = active["id"] if active and active["status"] == "running" else None
         state["presentation_attack"] = app.state.presentation_status
+        state["driver_face"] = app.state.driver_face_status
         state["verification"] = app.state.verification.update(identity=state["identity"], liveness=state["liveness"],
-                                                                pad=state["presentation_attack"], session_id=session_id)
+                                                                pad=state["presentation_attack"], session_id=session_id,
+                                                                track_id=state["driver_face"].get("track_id"))
         state["intervention"] = app.state.intervention_status
         state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
         return state
@@ -222,7 +251,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             raise HTTPException(409, "Current driver identity must be confirmed before an active liveness challenge.")
         if app.state.presentation_status.get("state") != "live":
             raise HTTPException(409, "Presentation-attack check must be live before an active liveness challenge.")
-        app.state.liveness_status = app.state.liveness.begin(session_id=active["id"])
+        app.state.liveness_status = app.state.liveness.begin(session_id=active["id"], candidate_id=app.state.identity_monitor.candidate_id,
+                                                             track_id=app.state.driver_face_status.get("track_id"))
         app.state.liveness_terminal_audit = None
         app.state.store.record_liveness(app.state.liveness_status)
         changed()

@@ -1,6 +1,6 @@
 # Camera 1 security hardening
 
-Updated: 2026-12-10. This document applies only to the driver/laptop camera;
+Updated: 2026-12-11. This document applies only to the driver/laptop camera;
 it does not alter Cabin Camera 2 monitoring.
 
 ## Root cause
@@ -15,20 +15,28 @@ could be absent from the active-liveness path.
 
 ## Presentation-attack decision
 
-The integration defines a local, CPU-only MiniFASNet-compatible ONNX adapter
-with temporal aggregation (four samples, live/print/replay classes) rather
-than trusting one frame. It accepts a model only when a local SHA-256 supplied
-by the deployment matches the cached binary. The existing downloader remains
-the required atomic, retrying promotion path for any approved artifact.
+The installed integration is an ensemble of the two pretrained checkpoints in
+the official MiniVision Silent-Face-Anti-Spoofing repository at revision
+`b6d5f04ad78778917853b25c778acef6d5626d15`, under its Apache-2.0 license.
+The source checkpoints are 80x80 BGR MiniFASNetV2 and MiniFASNetV1SE models.
+They were downloaded from that pinned Git revision, SHA-256 calculated locally,
+then converted locally to fixed-shape ONNX and checked against PyTorch logits.
 
-MiniFASNet was evaluated because the upstream Silent-Face-Anti-Spoofing source
-is Apache-2.0, documents 80x80 CPU-class models, and targets print and display
-attacks. However, its public release does not offer a stable HTTPS artifact
-with independently verifiable checksum suitable for this repository's pinned
-downloader. No binary is therefore silently downloaded or bundled. This is an
-intentional security choice: Camera 1 reports `unavailable` and cannot become
-`fully_verified` until the operator installs a reviewed, checksummed ONNX
-artifact via `DRIVE_SENTINEL_PAD_MODEL` and `DRIVE_SENTINEL_PAD_SHA256`.
+| Artifact | SHA-256 | Meaning |
+| --- | --- | --- |
+| MiniFASNetV2 `.pth` | `a5eb02e1843f19b5386b953cc4c9f011c3f985d0ee2bb9819eea9a142099bec0` | Locally calculated from upstream Git blob |
+| MiniFASNetV1SE `.pth` | `84ee1d37d96894d5e82de5a57df044ef80a58be2b218b5ed7cdfd875ec2f5990` | Locally calculated from upstream Git blob |
+| MiniFASNetV2 `.onnx` | `070ec0dfd84b73194fdccfed798929ff14a68a5bc4eb97bd08303a113712814f` | Locally generated, parity delta ≤ `1.67e-6` |
+| MiniFASNetV1SE `.onnx` | `545d9c879aeb650a784afe6954be754925525bb4ccde6a156e860c7f8ab7afb0` | Locally generated, parity delta ≤ `6.56e-7` |
+
+The upstream demo explicitly identifies output class **1** as real. It does
+not specify print/replay meanings for classes 0 and 2; Drive Sentinel therefore
+combines those classes into `suspected_spoof` and never labels either subtype.
+Each model receives its own upstream-compatible expanded crop (2.7x or 4.0x),
+converted BGR uint8 to CHW float32 `/255`, and the application aggregates four
+observations before a live/spoof outcome. Configuration and hashes are stored
+without credentials in local runtime configuration and models remain in the
+external Drive Sentinel cache.
 
 This does not claim that MiniFASNet defeats replay. Its upstream documentation
 also limits RGB PAD to complete, near-frontal camera faces and warns that
@@ -42,10 +50,12 @@ certified anti-spoofing or automated decision.
 1. a consecutively confirmed SFace identity match;
 2. temporal PAD state `live` from the verified local model;
 3. a completed active challenge bound to that session; and
-4. a non-expired verification lease (30 seconds).
+4. a non-expired verification lease (30 seconds), with a challenge that cannot
+   be reused after expiry.
 
 Candidate selection, mismatch/uncertainty, stale/disconnected camera, PAD
-unavailability or suspected spoof, session restart/end, or lease expiry all
+unavailability or suspected spoof, session restart/end, face-track change,
+multiple faces, or lease expiry all
 invalidate the lease. Challenges may begin only in a running session with
 currently confirmed identity and PAD `live`. Terminal liveness audit events
 remain de-duplicated by challenge identifier and terminal state.

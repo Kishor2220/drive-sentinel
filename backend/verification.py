@@ -6,6 +6,7 @@ import time
 class UnifiedVerification:
     def __init__(self, ttl_s=30, clock=time.monotonic):
         self.ttl_s, self.clock = float(ttl_s), clock
+        self._consumed_challenges = set()
         self.reset("not_started")
 
     def reset(self, reason, *, candidate_id=None, session_id=None):
@@ -28,11 +29,19 @@ class UnifiedVerification:
             return self.reset("A fresh active liveness challenge is required.", candidate_id=candidate, session_id=session_id)
         if liveness.get("session_id") != session_id:
             return self.reset("A fresh active liveness challenge is required for this session.", candidate_id=candidate, session_id=session_id)
+        if liveness.get("candidate_id") != candidate or liveness.get("track_id") != track_id:
+            return self.reset("A fresh active liveness challenge is required for the tracked driver face.", candidate_id=candidate, session_id=session_id)
+        if pad.get("candidate_id") != candidate or pad.get("session_id") != session_id or pad.get("track_id") != track_id:
+            return self.reset("Presentation-attack evidence is not bound to the current driver face.", candidate_id=candidate, session_id=session_id)
+        binding = (candidate, session_id, liveness.get("challenge_id"), track_id)
         if self.status.get("state") == "verified" and (self.status["candidate_id"], self.status["session_id"], self.status["challenge_id"], self.status["track_id"]) == (candidate, session_id, liveness.get("challenge_id"), track_id):
             remaining = self.ttl_s - (now - self.status["verified_at"])
             if remaining > 0:
                 self.status["expires_in_s"] = int(remaining)
                 return self.status
+        if binding in self._consumed_challenges:
+            return self.reset("Verification expired; a new active liveness challenge is required.", candidate_id=candidate, session_id=session_id)
+        self._consumed_challenges.add(binding)
         self.status = {"state":"verified", "fully_verified":True, "advisory":True,
                        "reason":"All Camera 1 advisory checks are current.", "candidate_id":candidate,
                        "session_id":session_id, "challenge_id":liveness.get("challenge_id"),

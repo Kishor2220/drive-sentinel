@@ -14,11 +14,12 @@ import time
 class LivenessChallenge:
     """Twenty-second, one-response challenge with explicit terminal states."""
 
-    def __init__(self, timeout_s=20, preparation_s=2, *, clock=time.monotonic, chooser=secrets.choice):
+    def __init__(self, timeout_s=20, preparation_s=2, *, clock=time.monotonic, chooser=None):
         self.timeout_s = float(timeout_s)
         self.preparation_s = float(preparation_s)
         self.clock, self.chooser = clock, chooser
-        self.challenge = self.challenge_id = self.session_id = None
+        self.steps, self.completed_steps = [], 0
+        self.challenge = self.challenge_id = self.session_id = self.candidate_id = self.track_id = None
         self.started = 0.0
         self.state = "not_started"
         self.baseline = None
@@ -62,8 +63,11 @@ class LivenessChallenge:
         result = {
             "state": self.state,
             "challenge": self.challenge,
+            "steps": list(self.steps), "step_index": self.completed_steps + 1 if self.steps else 0,
             "challenge_id": self.challenge_id,
             "session_id": self.session_id,
+            "candidate_id": self.candidate_id,
+            "track_id": self.track_id,
             "challenge_text": "Blink your eyes" if self.challenge == "blink" else "Turn your head" if self.challenge == "turn_head" else None,
             "timeout_s": int(self.timeout_s),
             "remaining_s": remaining,
@@ -78,11 +82,14 @@ class LivenessChallenge:
             result["detail"] = detail
         return result
 
-    def begin(self, now=None, session_id=None):
+    def begin(self, now=None, session_id=None, candidate_id=None, track_id=None):
         now = self.clock() if now is None else now
-        self.challenge = self.chooser(("blink", "turn_head"))
+        self.steps = [self.chooser(("blink", "turn_head"))] if self.chooser else secrets.SystemRandom().sample(["blink", "turn_head"], 2)
+        self.completed_steps = 0
+        self.challenge = self.steps[0]
         self.challenge_id = secrets.token_urlsafe(8)
         self.session_id = session_id
+        self.candidate_id, self.track_id = candidate_id, track_id
         self.started = now
         self.state, self.baseline, self.blink_phase = "preparing", None, "await_open"
         self.progress, self.face_detected = 0.0, False
@@ -90,7 +97,8 @@ class LivenessChallenge:
         return self._status(now)
 
     def reset(self):
-        self.challenge = self.challenge_id = self.session_id = self.baseline = None
+        self.challenge = self.challenge_id = self.session_id = self.candidate_id = self.track_id = self.baseline = None
+        self.steps, self.completed_steps = [], 0
         self.started, self.state, self.blink_phase, self.progress = 0.0, "not_started", "await_open", 0.0
         self.face_detected, self.camera_available = False, False
         self._samples.clear()
@@ -100,7 +108,8 @@ class LivenessChallenge:
         """Discard a historical completion when its identity/track is no longer valid."""
         if self.state != "not_started":
             self.state = "not_started"
-            self.challenge = self.challenge_id = self.session_id = self.baseline = None
+            self.challenge = self.challenge_id = self.session_id = self.candidate_id = self.track_id = self.baseline = None
+            self.steps, self.completed_steps = [], 0
             self.blink_phase, self.progress = "await_open", 0.0
         return self._status(detail=detail)
 
@@ -149,10 +158,16 @@ class LivenessChallenge:
             elif self.blink_phase == "await_closed" and ear <= closed_threshold:
                 self.blink_phase, self.progress = "await_reopen", .7
             elif self.blink_phase == "await_reopen" and ear >= open_threshold:
-                self.state, self.progress = "completed", 1.0
+                self._complete_step()
         else:
             change = abs(yaw - self.baseline["yaw"])
             self.progress = min(.95, change / .12)
-            if change >= .12:
-                self.state, self.progress = "completed", 1.0
+            if change >= .12: self._complete_step()
         return self._status(now)
+
+    def _complete_step(self):
+        self.completed_steps += 1
+        if self.completed_steps >= len(self.steps):
+            self.state, self.progress = "completed", 1.0
+            return
+        self.challenge, self.baseline, self.blink_phase, self.progress = self.steps[self.completed_steps], None, "await_open", self.completed_steps / len(self.steps)
