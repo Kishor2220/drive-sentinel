@@ -11,7 +11,10 @@ from uuid import uuid4
 from .store import Conflict
 
 CAMERAS = ("driver", "cabin")
-WINDOW_NS = 500_000_000
+# CI and inexpensive Windows laptops can schedule camera callbacks more slowly
+# than a single 500 ms interval. Keep evidence bounded, but allow one second
+# around a simulated input so a received driver frame is not spuriously lost.
+WINDOW_NS = 1_000_000_000
 MAX_JPEG = 1_000_000
 
 
