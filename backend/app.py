@@ -92,6 +92,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.update_liveness = update_liveness
             app.state.intervention = ZoneMonitor()
             app.state.intervention_status = {"state":"not_configured", "advisory":True}
+            app.state.intervention_audit_key = None
             app.state.last_pedal_state = None
             app.state.pedal_adapter = PedalAdapter(lambda pedal, pressed, source, now: setattr(app.state, "last_pedal_state", evidence.pedal(pedal, pressed, source, now)))
             def on_frame(frame):
@@ -141,6 +142,11 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     try:
                         result = app.state.landmarks.hands(frame.jpeg, frame.received_ns // 1_000_000)
                         app.state.intervention_status = app.state.intervention.observe(result.hand_landmarks)
+                        audit_key = (app.state.intervention_status.get("state"), app.state.intervention_status.get("zone"))
+                        if audit_key != app.state.intervention_audit_key:
+                            app.state.store.record_intervention(app.state.intervention_status)
+                            app.state.intervention_audit_key = audit_key
+                            changed()
                     except LandmarkError as exc:
                         app.state.intervention_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
             cameras.start(on_frame)

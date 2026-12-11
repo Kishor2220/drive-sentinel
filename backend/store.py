@@ -178,6 +178,17 @@ class Store:
                     "progress": status.get("progress", 0), "advisory": True,
                 })
 
+    def record_intervention(self, status):
+        """Record state transitions, never a per-frame biometric trace."""
+        with self.lock, self.db:
+            active = self.current()
+            if active and active["status"] == "running":
+                self.append(active["id"], "cabin_zone_state_changed", self.elapsed(active), {
+                    "state": status.get("state"), "zone": status.get("zone"),
+                    "detected_hands": status.get("detected_hands", 0),
+                    "consecutive": status.get("consecutive", 0), "ownership": "uncertain", "advisory": True,
+                })
+
     def elapsed(self, row, now=None):
         if row["status"] == "running" and self.anchor is not None:
             return row["elapsed_ms"] + max(0, ((self.clock() if now is None else now) - self.anchor) // 1_000_000)

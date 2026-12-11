@@ -11,10 +11,11 @@ from uuid import uuid4
 from .store import Conflict
 
 CAMERAS = ("driver", "cabin")
-# CI and inexpensive Windows laptops can schedule camera callbacks more slowly
-# than a single 500 ms interval. Keep evidence bounded, but allow one second
-# around a simulated input so a received driver frame is not spuriously lost.
-WINDOW_NS = 1_000_000_000
+# Camera-1 face/PAD work runs synchronously after a receipt. On an inexpensive
+# CPU, a subsequent examiner input can arrive more than one second later even
+# though the frame was the contemporaneous visual context. Keep the lookup
+# bounded at two seconds rather than silently dropping that evidence.
+WINDOW_NS = 2_000_000_000
 MAX_JPEG = 1_000_000
 
 

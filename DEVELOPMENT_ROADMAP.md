@@ -10,6 +10,7 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] MediaPipe Face/Hand task model manifest and lazy CPU task adapter.
 - [x] M4 bounded continuous identity, advisory liveness state machine (20-second countdown, normalized blink and relative head-turn checks), session-scoped audit, candidate-change reset, stale-camera reset, and readable dashboard status.
 - [x] M5 advisory cabin hand-zone detection with consecutive-frame confirmation and explicit uncertain ownership.
+- [x] Camera 2 monitoring refinement: validated named normalized monitoring zones, landmark-level intersection, and deduplicated session audit transitions without per-frame biometric logging.
 - [x] M6 debounced simulated pedal adapter integrated with evidence association.
 - [x] Camera 1 security hardening: face-zone continuity tracking, candidate/session/track-bound MiniFASNet PAD, multi-step liveness, and a short-lived unified advisory verification lease.
 - [x] Camera 1 freshness hardening: PAD cache invalidates across a candidate, session, or face-track change; stale PAD observations cannot renew verification; suspicious or unavailable PAD invalidates an in-progress liveness challenge.
@@ -34,4 +35,5 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [ ] Validate real YuNet/SFace enrollment and authentication with consenting participants.
 - [ ] Measure driver/cabin latency and uncertainty using the optical procedure.
 - [ ] Validate liveness challenges and cabin-zone behavior with a stationary mock setup.
+- [ ] Calibrate each Cabin-camera monitoring zone and validate intended/benign hand movements on the target mounting position.
 - [ ] Exercise PostgreSQL report synchronization against a protected, user-managed local database.

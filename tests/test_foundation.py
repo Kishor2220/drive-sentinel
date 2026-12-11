@@ -267,6 +267,13 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(result["state"], "suspected_intrusion")
         self.assertEqual(result["ownership"], "uncertain")
 
+    def test_cabin_zone_reports_configured_zone_without_claiming_ownership(self):
+        zone = ZoneMonitor(zones={"gear": (.70, .40, .95, .95)}, confirmations=1)
+        hand = [type("P", (), {"x":.8,"y":.7})()]
+        result = zone.observe([hand])
+        self.assertEqual((result["state"], result["zone"], result["ownership"]), ("suspected_intrusion", "gear", "uncertain"))
+        self.assertTrue(result["advisory"])
+
     def test_pedal_adapter_debounces_and_preserves_simulated_source(self):
         seen, now = [], [1_000_000_000]
         adapter = PedalAdapter(lambda *event: seen.append(event), debounce_ms=80, clock=lambda:now[0])
