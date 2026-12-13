@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.fetch_models import default_cache
+from tools.fetch_models import default_cache, check_runtime_model
 
 
 class IdentityError(ValueError):
@@ -44,6 +44,8 @@ class OpenCVIdentity:
         except ImportError as exc:
             raise IdentityError("OpenCV is required for local face processing.") from exc
         if self._cached_models is None:
+            if not check_runtime_model(self.detector_path, 'face_detection_yunet') or not check_runtime_model(self.recognizer_path, 'face_recognition_sface'):
+                raise IdentityError('Identity model checksum failed.')
             self._cached_models = (cv2, cv2.FaceDetectorYN.create(str(self.detector_path), "", (320, 320)), cv2.FaceRecognizerSF.create(str(self.recognizer_path), ""))
         return self._cached_models
 
@@ -53,6 +55,11 @@ class OpenCVIdentity:
             import cv2
             import numpy as np
             raw = base64.b64decode(image_b64, validate=True)
+            from io import BytesIO
+            from PIL import Image
+            with Image.open(BytesIO(raw), formats=("JPEG", "PNG")) as header:
+                if header.width * header.height > 12_000_000 or len(raw) > 5_000_000:
+                    raise ValueError("Image exceeds enrollment limits.")
             image = cv2.imdecode(np.frombuffer(raw, dtype=np.uint8), cv2.IMREAD_COLOR)
         except Exception as exc:
             raise IdentityError("Image must be a valid base64-encoded JPEG or PNG.") from exc
@@ -186,15 +193,15 @@ class ContinuousIdentity:
                               detail="The selected candidate was deleted.", audit_candidate_id=candidate_id)
         return None
 
-    def observe_frame(self, frame, inspection=None, track_id=None):
-        if frame.camera != "driver" or not self.candidate_id or time.monotonic() - self.last_at < self.interval_s:
+    def observe_frame(self, frame, inspection=None, track_id=None, session_id=None, *, force=False):
+        if frame.camera != "driver" or not self.candidate_id or (not force and time.monotonic() - self.last_at < self.interval_s):
             return None
         self.last_at = time.monotonic()
         try:
             probe = self.engine.observe_jpeg(frame.jpeg, inspection) if hasattr(self.engine, "observe_jpeg") else self.engine.observe(base64.b64encode(frame.jpeg).decode())
             score = max(self.engine.similarity(vector, probe.embedding) for vector in self.store.enrollment_vectors(self.candidate_id))
             state = "matched" if score >= self.engine.threshold else "mismatch"
-            self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "quality":probe.quality, "track_id":track_id, "advisory":True}
+            self.status = self.tracker.record(state) | {"candidate_id":self.candidate_id, "similarity":round(score,4), "quality":probe.quality, "observed_at":frame.received_ns / 1e9 if hasattr(frame, "received_ns") else self.last_at, "session_id": session_id, "track_id":track_id, "advisory":True}
         except IdentityError as exc:
             self.status = self.tracker.record("uncertain") | {"candidate_id":self.candidate_id, "detail":str(exc), "advisory":True}
         self._record_transition()

@@ -39,7 +39,7 @@ def main():
 
     constructors = {"MiniFASNetV2": MiniFASNetV2, "MiniFASNetV1SE": MiniFASNetV1SE}
     options.out.mkdir(parents=True, exist_ok=True)
-    report = {"source_revision": SOURCE_REVISION, "input": "BGR uint8 converted by ToTensor to CHW float32 / 255", "shape": [1, 3, 80, 80],
+    report = {"source_revision": SOURCE_REVISION, "input": "BGR uint8 converted by ToTensor to CHW float32 0..255", "shape": [1, 3, 80, 80],
               "class_mapping": {"1": "real", "0": "spoof_unspecified", "2": "spoof_unspecified"}, "models": []}
     for name, model_name, expected in CHECKPOINTS:
         checkpoint = options.checkpoints / name
@@ -48,7 +48,7 @@ def main():
         model = constructors[model_name](conv6_kernel=(5, 5)).eval()
         state = torch.load(checkpoint, map_location="cpu", weights_only=True)
         model.load_state_dict({key.removeprefix("module."): value for key, value in state.items()})
-        sample = torch.rand(1, 3, 80, 80)
+        sample = torch.randint(0, 256, (1, 3, 80, 80)).float()
         target = options.out / name.replace(".pth", ".onnx")
         with torch.no_grad(): reference = model(sample)
         torch.onnx.export(model, sample, target, input_names=["bgr_80"], output_names=["logits"], opset_version=17, dynamo=False)

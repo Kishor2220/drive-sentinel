@@ -10,6 +10,6 @@ class PedalAdapter:
         if pedal not in self.states or type(pressed) is not bool: raise ValueError("Invalid pedal event.")
         now = self.clock()
         if pressed == self.states[pedal] or now-self.last[pedal] < self.debounce_ns: return False
-        self.states[pedal], self.last[pedal] = pressed, now
         self.emit(pedal, pressed, source, now)
+        self.states[pedal], self.last[pedal] = pressed, now
         return True

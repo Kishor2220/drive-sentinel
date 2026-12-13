@@ -26,6 +26,13 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def check_runtime_model(path, name):
+    manifest = Path(__file__).resolve().parents[1] / "models" / "manifest.json"
+    entries = json.loads(manifest.read_text(encoding="utf-8"))["models"]
+    expected = next(item["sha256"] for item in entries if item["name"] == name)
+    return path.is_file() and sha256_file(path) == expected
+
+
 def fetch(manifest: Path, cache: Path, retries: int = 3) -> list[Path]:
     entries = json.loads(manifest.read_text(encoding="utf-8")).get("models", [])
     if not isinstance(entries, list):

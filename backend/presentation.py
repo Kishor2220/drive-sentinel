@@ -23,18 +23,15 @@ DEFAULT_MODELS = (
 
 def default_configuration():
     directory = default_cache() / "minifasnet-pad-20200730"
-    return {"schema": 1, "source_revision": SOURCE_REVISION, "input": "BGR uint8 -> CHW float32 / 255", "input_size": [80, 80],
+    return {"schema": 1, "source_revision": SOURCE_REVISION, "input": "BGR uint8 -> CHW float32 0..255", "input_size": [80, 80],
             "real_class_index": 1, "spoof_class_indices": [0, 2], "models": [
                 {"path": str(directory / name), "sha256": digest, "scale": scale} for (name, digest), scale in zip(DEFAULT_MODELS, (2.7, 4.0))]}
 
 
 def load_configuration(path: Path | None):
     config = default_configuration()
-    if not path or not path.is_file(): return config
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict) and loaded.get("schema") == 1 and isinstance(loaded.get("models"), list) and all("scale" in item for item in loaded["models"]): return loaded
-    except (OSError, ValueError): pass
+    # Deployment metadata is descriptive. The reviewed hashes and geometry
+    # are owned by the application, never by the mutable runtime directory.
     return config
 
 
@@ -80,18 +77,25 @@ class PresentationAttackDetector:
         if right > source_w-1: left -= right-source_w+1; right = source_w-1
         if bottom > source_h-1: top -= bottom-source_h+1; bottom = source_h-1
         left, top, right, bottom = int(left), int(top), int(right), int(bottom)
-        crop = image[top:bottom, left:right]
+        crop = image[top:bottom+1, left:right+1]
         if crop.size == 0 or min(crop.shape[:2]) < 32: raise ValueError("Driver face crop is too small.")
         return crop
+
+    @staticmethod
+    def _input_blob(crop):
+        import cv2
+        return cv2.dnn.blobFromImage(crop, 1.0, (80, 80), swapRB=False, crop=False)
 
     def observe(self, jpeg, box, *, candidate_id=None, session_id=None, track_id=None):
         binding, now = (candidate_id, session_id, track_id), time.monotonic()
         with self._lock:
-            if self._binding is not None and self._binding != binding: self.reset()
+            if self._binding != binding or now - self._last_at > 2:
+                self.reset()
             self._binding = binding
             if self._last_status is not None and now - self._last_at < self.interval_s: return self._last_status
             available = self.availability()
             if not available["model_available"]:
+                self._scores.clear()
                 self._last_status = available | {"advisory":True, "temporal_samples":0}; self._last_at = now
                 return self._last_status
             if not box: return self.unavailable("A single tracked driver face is required for presentation-attack detection.")
@@ -103,7 +107,7 @@ class PresentationAttackDetector:
                 rows = []
                 for entry in self.configuration["models"]:
                     crop = self._crop(image, box, entry.get("scale", 1.0))
-                    blob = cv2.dnn.blobFromImage(crop, 1 / 255.0, (80, 80), swapRB=False, crop=False)
+                    blob = self._input_blob(crop)
                     path = str(entry["path"]); net = self._nets.get(path)
                     if net is None: net = self._nets.setdefault(path, cv2.dnn.readNetFromONNX(path))
                     net.setInput(blob); logits = net.forward().reshape(-1).astype(float)

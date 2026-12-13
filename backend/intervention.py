@@ -30,6 +30,10 @@ class ZoneMonitor:
         return any(x1 <= point.x <= x2 and y1 <= point.y <= y2 for point in hand)
 
     def observe(self, hands):
+        if any(len(hand) != 21 or any(not (0 <= p.x <= 1 and 0 <= p.y <= 1) for p in hand) for hand in hands):
+            self.counts = dict.fromkeys(self.zones, 0)
+            return {"state":"uncertain", "detected_hands":len(hands), "zone":None, "consecutive":0,
+                    "ownership":"uncertain", "advisory":True, "detail":"Incomplete hand landmarks."}
         hits = {name: any(self._hits(hand, zone) for hand in hands) for name, zone in self.zones.items()}
         for name, hit in hits.items():
             self.counts[name] = self.counts[name] + 1 if hit else 0

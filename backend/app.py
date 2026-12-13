@@ -1,6 +1,9 @@
 import asyncio
+import sqlite3
 import os
 import threading
+import time
+from hashlib import sha256
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +16,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .local_access import LocalAccess
+from fastapi.exceptions import RequestValidationError
 from .cameras import CameraHub
 from .cameras import parse_source
 from .evidence import Evidence
@@ -79,6 +84,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.liveness = LivenessChallenge()
             app.state.liveness_status = app.state.liveness.tick(camera_available=False)
             app.state.liveness_terminal_audit = None
+            event_loop = asyncio.get_running_loop()
+            app.state.event_loop = event_loop
             def update_liveness(status):
                 previous = app.state.liveness_status
                 app.state.liveness_status = status
@@ -95,8 +102,17 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.intervention_audit_key = None
             app.state.last_pedal_state = None
             app.state.pedal_adapter = PedalAdapter(lambda pedal, pressed, source, now: setattr(app.state, "last_pedal_state", evidence.pedal(pedal, pressed, source, now)))
+            app.state.observation_boundary_ns = time.monotonic_ns()
+            previous_frames = {}
             def on_frame(frame):
                 evidence.record(frame)
+                stamp, fingerprint = frame.received_ns, sha256(frame.jpeg).digest()
+                previous = previous_frames.get(frame.camera)
+                if stamp < app.state.observation_boundary_ns:
+                    return
+                if previous and (stamp <= previous[0] or fingerprint == previous[1]) or not 0 <= time.monotonic_ns() - stamp <= 2_000_000_000:
+                    raise ValueError("Stale camera observation")
+                previous_frames[frame.camera] = (stamp, fingerprint)
                 if frame.camera == "driver":
                     with app.state.camera_security_lock:
                         inspection = None
@@ -116,11 +132,15 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                                     identity_status = app.state.identity_monitor.reset("driver_face_changed", detail="A different driver face was tracked.")
                                     app.state.presentation.reset()
                                     update_liveness(app.state.liveness.invalidate("Tracked driver face changed."))
-                                identity_status = app.state.identity_monitor.observe_frame(frame, inspection, app.state.driver_face_status.get("track_id"))
                                 active = app.state.store.current()
+                                session_id = active["id"] if active and active["status"] == "running" else None
+                                identity_status = app.state.identity_monitor.observe_frame(frame, inspection, app.state.driver_face_status.get("track_id"), session_id,
+                                    force=app.state.liveness.state in {"preparing","awaiting_response"})
                                 app.state.presentation_status = app.state.presentation.observe(frame.jpeg, app.state.driver_face_status.get("box_pixels"),
                                     candidate_id=app.state.identity_monitor.candidate_id, session_id=active["id"] if active and active["status"] == "running" else None,
                                     track_id=app.state.driver_face_status.get("track_id"))
+                                if "observed_at" in app.state.presentation_status:
+                                    app.state.presentation_status["observed_at"] = min(stamp / 1e9, app.state.presentation_status["observed_at"])
                         except IdentityError as exc:
                             identity_status = app.state.identity_monitor.reset("uncertain", detail=str(exc))
                             app.state.presentation_status = app.state.presentation.unavailable(str(exc))
@@ -134,6 +154,13 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     try:
                         result = app.state.landmarks.face(frame.jpeg, frame.received_ns // 1_000_000)
                         points = result.face_landmarks[0] if len(result.face_landmarks) == 1 and app.state.driver_face_status.get("state") == "driver_face" else None
+                        box = app.state.driver_face_status.get("box")
+                        if not box or not points or len(points) <= 386 or not all(
+                            box[0] <= points[i].x <= box[0]+box[2] and box[1] <= points[i].y <= box[1]+box[3]
+                            for i in (1, 33, 263)
+                        ):
+                            update_liveness(app.state.liveness.invalidate("Landmarks lost driver association."))
+                            return
                         update_liveness(app.state.liveness.observe(points,
                                                                      camera_available=True))
                     except LandmarkError as exc:
@@ -148,15 +175,36 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                             app.state.intervention_audit_key = audit_key
                             changed()
                     except LandmarkError as exc:
+                        app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                        app.state.intervention_audit_key = None
                         app.state.intervention_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
-            cameras.start(on_frame)
+            def guarded_frame(frame):
+                with app.state.camera_security_lock:
+                    try:
+                        on_frame(frame)
+                    except Exception:
+                        if frame.camera == "driver":
+                            app.state.driver_tracker.reset()
+                            app.state.driver_face_status = {"state":"unavailable"}
+                            app.state.liveness_status = app.state.liveness.invalidate("Driver inference unavailable.")
+                            app.state.presentation_status = app.state.presentation.unavailable("Driver inference unavailable.")
+                            app.state.identity_monitor.reset("uncertain", detail="Driver inference unavailable.")
+                        else:
+                            app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                            app.state.intervention_status = {"state":"unavailable", "advisory":True}
+            cameras.start(guarded_frame)
 
             async def flush_loop():
                 while True:
                     await asyncio.sleep(.10)
-                    update_liveness(app.state.liveness.tick(camera_available=cameras.get_latest("driver") is not None))
-                    app.state.verification.tick()
-                    if evidence.flush():
+                    with app.state.camera_security_lock:
+                        update_liveness(app.state.liveness.tick(camera_available=cameras.get_latest("driver") is not None))
+                        app.state.verification.tick()
+                    try:
+                        flushed = evidence.flush()
+                    except (OSError, sqlite3.OperationalError):
+                        flushed = False  # Pending events remain queued for retry.
+                    if flushed:
                         changed()
 
             task = asyncio.create_task(flush_loop())
@@ -173,44 +221,65 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
 
     app = FastAPI(title="Drive Sentinel", version="0.2.0", lifespan=lifespan)
     app.state.websocket_listeners = listeners
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        return JSONResponse({"detail":"Invalid request fields."}, status_code=422)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"] if serve_ui else ["localhost", "127.0.0.1", "testserver"])
 
     @app.middleware("http")
     async def local_mutations(request: Request, call_next):
         origin = request.headers.get("origin")
-        if request.method in {"POST","PUT","DELETE","PATCH"} and origin and origin not in LOCAL_ORIGINS:
-            from fastapi.responses import JSONResponse
+        if request.method in {"POST","PUT","DELETE","PATCH"} and origin and origin not in LOCAL_ORIGINS and origin != "http://" + request.headers.get("host", ""):
             return JSONResponse({"detail":"Local console origin required."}, status_code=403)
+        if request.method in {"POST", "PUT", "PATCH"}:
+            body = bytearray()
+            async for chunk in request.stream():
+                if len(body) + len(chunk) > 7_000_000:
+                    return JSONResponse({"detail":"Request too large."}, status_code=413)
+                body.extend(chunk)
+            request._body = bytes(body)
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     def changed():
-        for listener in listeners:
-            listener.set()
+        def wake():
+            for listener in tuple(listeners):
+                listener.set()
+        app.state.event_loop.call_soon_threadsafe(wake)
 
     def snapshot(base=None):
-        state = base if base is not None else app.state.store.state()
-        state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
-        # A missing or stale frame cannot carry a prior positive assertion.
-        if app.state.cameras.get_latest("driver") is None:
-            app.state.identity_monitor.driver_unavailable()
-            app.state.driver_tracker.reset()
-            app.state.driver_face_status = {"state":"camera_unavailable", "advisory":True}
-            app.state.presentation_status = app.state.presentation.unavailable("No fresh driver-camera frame is available.")
-        state["identity"] = app.state.identity_monitor.status
-        state["liveness"] = app.state.liveness_status
-        active = app.state.store.current()
-        session_id = active["id"] if active and active["status"] == "running" else None
-        state["presentation_attack"] = app.state.presentation_status
-        state["driver_face"] = app.state.driver_face_status
-        state["verification"] = app.state.verification.update(identity=state["identity"], liveness=state["liveness"],
-                                                                pad=state["presentation_attack"], session_id=session_id,
-                                                                track_id=state["driver_face"].get("track_id"))
-        state["intervention"] = app.state.intervention_status
-        state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
-        return state
+        with app.state.camera_security_lock:
+            state = base if base is not None else app.state.store.state()
+            state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
+            # A missing or stale frame cannot carry a prior positive assertion.
+            if app.state.cameras.get_latest("driver") is None:
+                app.state.identity_monitor.driver_unavailable()
+                app.state.driver_tracker.reset()
+                app.state.driver_face_status = {"state":"camera_unavailable", "advisory":True}
+                app.state.presentation_status = app.state.presentation.unavailable("No fresh driver-camera frame is available.")
+                if app.state.liveness.state == "completed":
+                    app.state.liveness_status = app.state.liveness.invalidate("Driver camera disconnected.")
+            if app.state.cameras.get_latest("cabin") is None:
+                app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                status = "not_configured" if state["cameras"]["cabin"]["status"] == "disabled" else "unavailable"
+                app.state.intervention_status = {"state":status, "advisory":True}
+                app.state.intervention_audit_key = None
+            state["snapshot_monotonic"] = time.monotonic()
+            state["identity"] = app.state.identity_monitor.status
+            state["liveness"] = app.state.liveness_status
+            active = app.state.store.current()
+            session_id = active["id"] if active and active["status"] == "running" else None
+            state["presentation_attack"] = app.state.presentation_status
+            state["driver_face"] = app.state.driver_face_status
+            state["verification"] = app.state.verification.update(identity=state["identity"], liveness=state["liveness"],
+                                                                    pad=state["presentation_attack"], session_id=session_id,
+                                                                    track_id=state["driver_face"].get("track_id"))
+            state["intervention"] = app.state.intervention_status
+            state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
+            return state
 
     @app.get("/api/state")
     async def state():
@@ -248,67 +317,84 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
 
     @app.post("/api/identity/select/{candidate_id}")
     async def select_identity_candidate(candidate_id: str):
-        try:
-            app.state.identity_monitor.select(candidate_id)
-            app.state.presentation.reset()
-            app.state.liveness_status = app.state.liveness.invalidate("Candidate selection changed.")
-            app.state.verification.reset("Candidate selection changed.", candidate_id=candidate_id)
-            changed()
-            return app.state.identity_monitor.status
-        except KeyError as exc:
-            raise HTTPException(404, "Candidate not found or has no enrollment.") from exc
+        with app.state.camera_security_lock:
+            try:
+                app.state.identity_monitor.select(candidate_id)
+                app.state.observation_boundary_ns = time.monotonic_ns()
+                app.state.presentation_status = app.state.presentation.unavailable("Candidate changed.")
+                app.state.liveness_status = app.state.liveness.invalidate("Candidate selection changed.")
+                app.state.verification.reset("Candidate selection changed.", candidate_id=candidate_id)
+                changed()
+                return app.state.identity_monitor.status
+            except KeyError as exc:
+                raise HTTPException(404, "Candidate not found or has no enrollment.") from exc
 
     @app.post("/api/liveness/challenge")
     async def begin_liveness():
-        active = app.state.store.current()
-        if not active or active["status"] != "running":
-            raise HTTPException(409, "Start or resume a session before beginning an active liveness challenge.")
-        if app.state.identity_monitor.status.get("state") != "matched" or not app.state.identity_monitor.status.get("confirmed"):
-            raise HTTPException(409, "Current driver identity must be confirmed before an active liveness challenge.")
-        if app.state.presentation_status.get("state") != "live":
-            raise HTTPException(409, "Presentation-attack check must be live before an active liveness challenge.")
-        app.state.liveness_status = app.state.liveness.begin(session_id=active["id"], candidate_id=app.state.identity_monitor.candidate_id,
-                                                             track_id=app.state.driver_face_status.get("track_id"))
-        app.state.liveness_terminal_audit = None
-        app.state.store.record_liveness(app.state.liveness_status)
-        changed()
-        return app.state.liveness_status
+        with app.state.camera_security_lock:
+            active = app.state.store.current()
+            if not active or active["status"] != "running":
+                raise HTTPException(409, "Start or resume a session before beginning an active liveness challenge.")
+            if app.state.identity_monitor.status.get("state") != "matched" or not app.state.identity_monitor.status.get("confirmed"):
+                raise HTTPException(409, "Current driver identity must be confirmed before an active liveness challenge.")
+            if app.state.presentation_status.get("state") != "live":
+                raise HTTPException(409, "Presentation-attack check must be live before an active liveness challenge.")
+            candidate = app.state.identity_monitor.candidate_id
+            track = app.state.driver_face_status.get("track_id")
+            now = time.monotonic()
+            for observation, age in ((app.state.identity_monitor.status, 5), (app.state.presentation_status, 2)):
+                if (not candidate or not track or observation.get("candidate_id") != candidate
+                        or observation.get("track_id") != track or observation.get("session_id") != active["id"]
+                        or not 0 <= now - observation.get("observed_at", -float("inf")) <= age):
+                    raise HTTPException(409, "Wait for current identity and PAD observations for the selected driver.")
+            app.state.liveness_status = app.state.liveness.begin(session_id=active["id"], candidate_id=app.state.identity_monitor.candidate_id,
+                                                                 track_id=app.state.driver_face_status.get("track_id"))
+            app.state.liveness_terminal_audit = None
+            app.state.store.record_liveness(app.state.liveness_status)
+            changed()
+            return app.state.liveness_status
 
     @app.post("/api/candidates")
     async def register_candidate(body: CandidateEnrollment):
-        try:
-            observation = app.state.identity_engine.observe(body.image_base64)
-            candidate = app.state.store.register_candidate(body.display_name, body.consent, observation)
-            changed()
-            return {"candidate": candidate, "quality": observation.quality}
-        except (IdentityError, Conflict) as exc:
-            raise HTTPException(422, str(exc)) from exc
+        with app.state.camera_security_lock:
+            try:
+                observation = app.state.identity_engine.observe(body.image_base64)
+                candidate = app.state.store.register_candidate(body.display_name, body.consent, observation)
+                changed()
+                return {"candidate": candidate, "quality": observation.quality}
+            except (IdentityError, Conflict) as exc:
+                raise HTTPException(422, str(exc)) from exc
 
     @app.post("/api/candidates/{candidate_id}/authenticate")
     async def authenticate_candidate(candidate_id: str, body: CandidateProbe):
-        try:
-            observation = app.state.identity_engine.observe(body.image_base64)
-            vectors = app.state.store.enrollment_vectors(candidate_id)
-            if not vectors:
-                raise Conflict("Candidate has no enrollment samples.")
-            score = max(app.state.identity_engine.similarity(vector, observation.embedding) for vector in vectors)
-            result = app.state.store.authenticate(candidate_id, observation, score, app.state.identity_engine.threshold)
-            changed()
-            return result
-        except KeyError as exc:
-            raise HTTPException(404, "Candidate not found.") from exc
-        except (IdentityError, Conflict) as exc:
-            raise HTTPException(422, str(exc)) from exc
+        with app.state.camera_security_lock:
+            try:
+                observation = app.state.identity_engine.observe(body.image_base64)
+                vectors = app.state.store.enrollment_vectors(candidate_id)
+                if not vectors:
+                    raise Conflict("Candidate has no enrollment samples.")
+                score = max(app.state.identity_engine.similarity(vector, observation.embedding) for vector in vectors)
+                result = app.state.store.authenticate(candidate_id, observation, score, app.state.identity_engine.threshold)
+                changed()
+                return result
+            except KeyError as exc:
+                raise HTTPException(404, "Candidate not found.") from exc
+            except (IdentityError, Conflict) as exc:
+                raise HTTPException(422, str(exc)) from exc
 
     @app.delete("/api/candidates/{candidate_id}")
     async def delete_candidate(candidate_id: str):
-        try:
-            app.state.store.delete_candidate(candidate_id)
-            app.state.identity_monitor.selected_candidate_deleted(candidate_id)
-            changed()
-            return {"deleted": True}
-        except KeyError as exc:
-            raise HTTPException(404, "Candidate not found.") from exc
+        with app.state.camera_security_lock:
+            try:
+                app.state.store.delete_candidate(candidate_id)
+                if app.state.identity_monitor.selected_candidate_deleted(candidate_id):
+                    app.state.presentation_status = app.state.presentation.unavailable("Candidate deleted.")
+                    app.state.liveness_status = app.state.liveness.invalidate("Candidate deleted.")
+                    app.state.verification.reset("Candidate deleted.")
+                changed()
+                return {"deleted": True}
+            except KeyError as exc:
+                raise HTTPException(404, "Candidate not found.") from exc
 
     @app.get("/api/cameras/{camera}/frame")
     async def live_frame(camera: Literal["driver","cabin"]):
@@ -333,19 +419,25 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
 
     @app.post("/api/session/{action}")
     async def transition(action: Literal["start","pause","resume","end"]):
-        try:
-            current = app.state.evidence.action(action)
-            app.state.pedal_adapter.states = dict(current["pedals"])
-            if action in {"start", "end"}:
-                app.state.liveness_status = app.state.liveness.reset()
-                app.state.liveness_terminal_audit = None
-                app.state.presentation.reset()
-                app.state.presentation_status = app.state.presentation.availability() | {"advisory":True, "temporal_samples":0}
-                app.state.verification.reset("Session started or ended.")
-            changed()
-            return snapshot(current)
-        except Conflict as exc:
-            raise HTTPException(409, str(exc)) from exc
+        with app.state.camera_security_lock:
+            try:
+                current = app.state.evidence.action(action)
+                app.state.observation_boundary_ns = time.monotonic_ns()
+                app.state.pedal_adapter.states = dict(current["pedals"])
+                if action in {"start", "pause", "resume", "end"}:
+                    app.state.identity_monitor.reset("waiting_for_driver_frame")
+                    app.state.driver_tracker.reset()
+                    app.state.intervention_audit_key = None
+                    app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                    app.state.liveness_status = app.state.liveness.reset()
+                    app.state.liveness_terminal_audit = None
+                    app.state.presentation.reset()
+                    app.state.presentation_status = app.state.presentation.availability() | {"advisory":True, "temporal_samples":0}
+                    app.state.verification.reset("Session started or ended.")
+                changed()
+                return snapshot(current)
+            except Conflict as exc:
+                raise HTTPException(409, str(exc)) from exc
 
     @app.post("/api/pedal")
     async def pedal(body: Pedal):
@@ -400,10 +492,10 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
         origin = socket.headers.get("origin")
-        if origin and origin not in LOCAL_ORIGINS:
+        if origin and origin not in LOCAL_ORIGINS and origin != "http://" + socket.headers.get("host", ""):
             await socket.close(code=1008)
             return
-        await socket.accept()
+        await socket.accept(subprotocol='ds-auth' if 'ds-auth' in socket.scope.get('subprotocols', []) else None)
         dirty = asyncio.Event()
         listeners.add(dirty)
         reader = asyncio.create_task(socket.receive())
@@ -444,6 +536,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
     dist = Path(__file__).resolve().parents[1] / "ui" / "dist"
     if serve_ui and (dist / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dist, html=True), name="dashboard")
+    app.state.runtime_folder = folder
+    app.add_middleware(LocalAccess, root=folder)
     return app
 
 

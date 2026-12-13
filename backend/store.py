@@ -356,7 +356,7 @@ class Store:
                 return False
         actual = {(r["pedal_seq"],r["camera"]):hashlib.sha256(r["jpeg"]).hexdigest()
                   for r in self.db.execute("SELECT pedal_seq,camera,jpeg FROM evidence_jpegs WHERE session_id=?",(id,))}
-        return expected == actual
+        return expected == actual and (seen == pending or self.db.execute("SELECT status FROM sessions WHERE id=?", (id,)).fetchone()[0] != 'ended')
 
     def report(self, id):
         with self.lock:
@@ -394,7 +394,8 @@ class Store:
             media = self.evidence_integrity(id,events)
             integrity = {"valid":bool(chain and media and (signed if ended else signed is None)),
                          "events_checked":len(records), "signature_valid":signed, "evidence_valid":media}
-            identity = [dict(rec) for rec in self.db.execute("SELECT i.at,i.state,i.similarity,i.confirmed,i.detail,c.display_name FROM identity_events i LEFT JOIN candidates c ON c.id=i.candidate_id WHERE i.session_id=? ORDER BY i.at", (id,))]
+            identity = [dict(evt["payload"], at=evt["at"]) for evt in events
+                        if evt.get("kind") == "identity_state_changed" and isinstance(evt.get("payload"), dict)]
             return {"session":self.summary(row), "events":self.attach_evidence(events,row), "integrity":integrity,
                     "identity_observations":identity,
                     "outcome":"Examiner review only; no automated pass or fail.",

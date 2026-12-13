@@ -13,6 +13,8 @@ import threading
 import time
 from typing import Callable
 from urllib.parse import urlsplit
+from http.client import HTTPConnection
+import numpy as np
 
 
 LOG = logging.getLogger(__name__)
@@ -79,25 +81,51 @@ class Frame:
 WireFrame = tuple[bytes, int, int, str, int]
 
 
+class _MjpegCapture:
+    """Read only JPEG bytes from the configured HTTP connection."""
+    def __init__(self, cv, source):
+        endpoint = urlsplit(source)
+        self.cv = cv
+        self.connection = HTTPConnection(endpoint.hostname, endpoint.port, timeout=4)
+        self.buffer = bytearray()
+        try:
+            self.connection.request("GET", endpoint.path + ("?" + endpoint.query if endpoint.query else ""))
+            self.response = self.connection.getresponse()
+        except Exception:
+            self.connection.close()
+            raise
+
+    def isOpened(self):
+        return self.response.status == 200 and self.response.getheader("Content-Type", "").lower().startswith("multipart/x-mixed-replace")
+
+    def read(self):
+        while len(self.buffer) <= MAX_JPEG + 8192:
+            start = self.buffer.find(bytes.fromhex("ffd8"))
+            end = self.buffer.find(bytes.fromhex("ffd9"), start + 2) if start >= 0 else -1
+            if end >= 0:
+                packet = bytes(self.buffer[start:end + 2])
+                del self.buffer[:end + 2]
+                from io import BytesIO
+                from PIL import Image
+                with Image.open(BytesIO(packet), formats=("JPEG",)) as header:
+                    if header.width * header.height > 12_000_000:
+                        return False, None
+                frame = self.cv.imdecode(np.frombuffer(packet, np.uint8), self.cv.IMREAD_COLOR)
+                return frame is not None, frame
+            block = self.response.read1(8192)
+            if not block:
+                break
+            self.buffer.extend(block)
+        return False, None
+
+    def release(self):
+        self.response.close()
+        self.connection.close()
+
+
 def _open_capture(cv, source: int | str, prefer_dshow: bool = True):
     if isinstance(source, str):
-        # These options must be supplied at open time and are supported by FFmpeg.
-        params = [cv.CAP_PROP_OPEN_TIMEOUT_MSEC, 4000, cv.CAP_PROP_READ_TIMEOUT_MSEC, 2000]
-        capture = cv.VideoCapture(source, cv.CAP_FFMPEG, params)
-        # Some OpenCV/FFmpeg Windows builds reject one or both timeout
-        # parameters for MJPEG even though they can decode the stream.  Keep
-        # the bounded child-process watchdog as the fallback timeout source.
-        if not capture.isOpened():
-            capture.release()
-            capture = cv.VideoCapture(source, cv.CAP_FFMPEG)
-        if not capture.isOpened():
-            # CAP_ANY is required by a few Windows OpenCV distributions whose
-            # FFmpeg plugin is present but cannot open local MJPEG servers.
-            capture.release()
-            capture = cv.VideoCapture(source)
-        if capture.isOpened():
-            capture.set(cv.CAP_PROP_BUFFERSIZE, 1)
-        return capture
+        return _MjpegCapture(cv, source)
     if sys.platform == "win32" and prefer_dshow:
         # CAP_ANY on Windows can pick Media Foundation. If DSHOW cannot
         # open this device, try that default without locking the first handle.
@@ -174,6 +202,8 @@ class _NativeWorker:
         # One-way pipe gives bounded backpressure, with no background queue
         # and EOF on a worker crash. The parent discards its write end.
         self.output, send = ctx.Pipe(duplex=False)
+        self._close_lock = threading.Lock()
+        self._closed = False
         self.done = ctx.Event()
         self.process = ctx.Process(target=_opencv_process, args=(source, send, self.done, prefer_dshow), daemon=True)
         try:
@@ -197,6 +227,13 @@ class _NativeWorker:
         return self.process.is_alive()
 
     def close(self, timeout: float = .75) -> None:
+        with self._close_lock:
+            if self._closed:
+                return
+            self._close(timeout)
+            self._closed = True
+
+    def _close(self, timeout):
         self.done.set()
         self.process.join(min(.30, timeout))
         if self.process.is_alive():

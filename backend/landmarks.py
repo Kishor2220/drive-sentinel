@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from tools.fetch_models import default_cache
+from tools.fetch_models import default_cache, check_runtime_model
 
 
 class LandmarkError(RuntimeError): pass
@@ -28,6 +28,8 @@ class MediaPipeTasks:
         mp, python, vision = self._api()
         path = self.face_model if kind == "face" else self.hand_model
         if not path.is_file(): raise LandmarkError(f"Verified {kind} landmark model is unavailable.")
+        if getattr(self, "_" + kind) is None and not check_runtime_model(path, kind + "_landmarker"):
+            raise LandmarkError("Landmark model checksum failed.")
         if kind == "face" and self._face is None:
             self._face = vision.FaceLandmarker.create_from_options(vision.FaceLandmarkerOptions(
                 base_options=python.BaseOptions(model_asset_path=str(path)), running_mode=vision.RunningMode.VIDEO,

@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 
-from fastapi.testclient import TestClient
+from tests.examiner_client import TestClient
 
 from backend.app import create_app
 from backend.cameras import Frame

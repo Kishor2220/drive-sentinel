@@ -6,7 +6,7 @@ import unittest
 import json
 from pathlib import Path
 
-from fastapi.testclient import TestClient
+from tests.examiner_client import TestClient
 
 from backend.app import create_app
 from backend.identity import ContinuousIdentity, Observation, VerificationTracker
@@ -245,14 +245,19 @@ class FoundationTests(unittest.TestCase):
         app = create_app(self.temp.name, serve_ui=False)
         with TestClient(app) as client:
             session = client.post("/api/session/start").json()["session"]["id"]
-            app.state.identity_monitor.status = {"state":"matched", "confirmed":True, "candidate_id":"test", "advisory":True}
-            app.state.presentation_status = {"state":"live", "model_available":True, "advisory":True}
+            import time
+            binding = {"candidate_id":"test", "track_id":"driver-1", "session_id":session, "observed_at":time.monotonic()}
+            app.state.driver_face_status = {"track_id":"driver-1"}
+            app.state.identity_monitor.candidate_id = "test"
+            app.state.identity_monitor.status = dict(binding, state="matched", confirmed=True)
+            app.state.presentation_status = dict(binding, state="live", model_available=True)
             self.assertEqual(client.post("/api/liveness/challenge").json()["state"], "preparing")
             app.state.liveness.state = "completed"
             app.state.update_liveness(app.state.liveness.tick(camera_available=False))
             self.assertEqual(client.post("/api/liveness/challenge").json()["state"], "preparing")
             app.state.liveness.started -= 21
             app.state.update_liveness(app.state.liveness.tick(camera_available=False))
+            app.state.identity_monitor.candidate_id = None
             self.assertEqual(client.get("/api/state").json()["liveness"]["state"], "timed_out")
             kinds = [event["kind"] for event in app.state.store.report(session)["events"]]
             self.assertIn("liveness_challenge_started", kinds)
@@ -261,7 +266,7 @@ class FoundationTests(unittest.TestCase):
 
     def test_cabin_zone_requires_consecutive_hand_frames(self):
         zone = ZoneMonitor(confirmations=2)
-        hand = [type("P", (), {"x":.5,"y":.5})()]
+        hand = [type("P", (), {"x":.5,"y":.5})()] * 21
         self.assertEqual(zone.observe([hand])["state"], "clear")
         result = zone.observe([hand])
         self.assertEqual(result["state"], "suspected_intrusion")
@@ -269,7 +274,7 @@ class FoundationTests(unittest.TestCase):
 
     def test_cabin_zone_reports_configured_zone_without_claiming_ownership(self):
         zone = ZoneMonitor(zones={"gear": (.70, .40, .95, .95)}, confirmations=1)
-        hand = [type("P", (), {"x":.8,"y":.7})()]
+        hand = [type("P", (), {"x":.8,"y":.7})()] * 21
         result = zone.observe([hand])
         self.assertEqual((result["state"], result["zone"], result["ownership"]), ("suspected_intrusion", "gear", "uncertain"))
         self.assertTrue(result["advisory"])
@@ -347,26 +352,26 @@ class FoundationTests(unittest.TestCase):
     def test_unified_verification_requires_same_session_and_fresh_challenge(self):
         now = [0.]
         verify = UnifiedVerification(ttl_s=5, clock=lambda:now[0])
-        identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate"}
+        identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate", "session_id":"one", "track_id":"track", "observed_at":0.}
         pad = {"state":"live", "candidate_id":"candidate", "session_id":"one", "track_id":"track", "observed_at":0.}
-        challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
+        challenge = {"state":"completed", "completed_at":0., "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
         self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="one", track_id="track")["fully_verified"])
         self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         self.assertIn("fresh", verify.status["reason"].lower())
-        challenge["session_id"] = "two"; challenge["challenge_id"] = "challenge-two"; pad["session_id"] = "two"
+        identity["session_id"] = "two"; challenge["session_id"] = "two"; challenge["challenge_id"] = "challenge-two"; pad["session_id"] = "two"
         self.assertTrue(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         now[0] = 6
         self.assertFalse(verify.tick()["fully_verified"])
-        pad["observed_at"] = now[0]
+        identity["observed_at"] = pad["observed_at"] = now[0]
         self.assertFalse(verify.update(identity=identity, liveness=challenge, pad=pad, session_id="two", track_id="track")["fully_verified"])
         self.assertIn("expired", verify.status["reason"].lower())
 
     def test_unified_verification_rejects_stale_pad_observation(self):
         now = [5.]
         verify = UnifiedVerification(clock=lambda:now[0], pad_max_age_s=2)
-        identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate"}
+        identity = {"state":"matched", "confirmed":True, "candidate_id":"candidate", "session_id":"one", "track_id":"track", "observed_at":0.}
         pad = {"state":"live", "candidate_id":"candidate", "session_id":"one", "track_id":"track", "observed_at":0.}
-        challenge = {"state":"completed", "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
+        challenge = {"state":"completed", "completed_at":0., "challenge_id":"challenge", "session_id":"one", "candidate_id":"candidate", "track_id":"track"}
         status = verify.update(identity=identity, liveness=challenge, pad=pad, session_id="one", track_id="track")
         self.assertFalse(status["fully_verified"])
         self.assertIn("stale", status["reason"].lower())

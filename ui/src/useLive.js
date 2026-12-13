@@ -5,7 +5,7 @@ export function useLive() {
   const [connection, setConnection] = useState('Connecting');
   const accept = useCallback(next => {
     if (!Array.isArray(next?.events) || !next?.clock_at) return;
-    setState(prev => !prev || Date.parse(next.clock_at) >= Date.parse(prev.clock_at) ? next : prev);
+    setState(prev => !prev || next.snapshot_monotonic >= prev.snapshot_monotonic ? next : prev);
   }, []);
   useEffect(() => {
     let socket, retry, watchdog, stopped = false;
@@ -14,9 +14,13 @@ export function useLive() {
       clearTimeout(watchdog);
       watchdog = setTimeout(() => socket?.close(), 6500);
     };
-    function connect() {
+    async function connect() {
       kickoff();
-      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`);
+      let ticket;
+      try { ({ticket} = await request('/api/ws-ticket')); }
+      catch { if (!stopped) { setConnection('Reconnecting'); retry = setTimeout(connect, 1500); } return; }
+      if (stopped) return;
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`, ['ds-auth', ticket]);
       resetWatchdog();
       socket.onmessage = ({data}) => {
         try {
@@ -28,7 +32,7 @@ export function useLive() {
       socket.onerror = () => socket.close();
       socket.onclose = () => {
         clearTimeout(watchdog);
-        if (!stopped) { setConnection('Reconnecting'); retry = setTimeout(connect, 1500); }
+        if (!stopped) { setState(null); setConnection('Reconnecting'); retry = setTimeout(connect, 1500); }
       };
     }
     connect();
@@ -38,5 +42,5 @@ export function useLive() {
       if (socket) { socket.onmessage = socket.onerror = socket.onclose = null; socket.close(); }
     };
   }, [accept]);
-  return { state, connection, accept };
+  return { state: connection === 'Live' ? state : null, connection, accept };
 }

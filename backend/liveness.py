@@ -20,6 +20,7 @@ class LivenessChallenge:
         self.clock, self.chooser = clock, chooser
         self.steps, self.completed_steps = [], 0
         self.challenge = self.challenge_id = self.session_id = self.candidate_id = self.track_id = None
+        self.completed_at = None
         self.started = 0.0
         self.state = "not_started"
         self.baseline = None
@@ -63,7 +64,8 @@ class LivenessChallenge:
         result = {
             "state": self.state,
             "challenge": self.challenge,
-            "steps": list(self.steps), "step_index": self.completed_steps + 1 if self.steps else 0,
+            "completed_at": self.completed_at if self.state == "completed" else None,
+            "steps": list(self.steps), "step_index": min(len(self.steps), self.completed_steps + 1) if self.steps else 0,
             "challenge_id": self.challenge_id,
             "session_id": self.session_id,
             "candidate_id": self.candidate_id,
@@ -158,16 +160,17 @@ class LivenessChallenge:
             elif self.blink_phase == "await_closed" and ear <= closed_threshold:
                 self.blink_phase, self.progress = "await_reopen", .7
             elif self.blink_phase == "await_reopen" and ear >= open_threshold:
-                self._complete_step()
+                self._complete_step(now)
         else:
             change = abs(yaw - self.baseline["yaw"])
             self.progress = min(.95, change / .12)
-            if change >= .12: self._complete_step()
+            if change >= .12: self._complete_step(now)
         return self._status(now)
 
-    def _complete_step(self):
+    def _complete_step(self, now):
         self.completed_steps += 1
         if self.completed_steps >= len(self.steps):
+            self.completed_at = now
             self.state, self.progress = "completed", 1.0
             return
         self.challenge, self.baseline, self.blink_phase, self.progress = self.steps[self.completed_steps], None, "await_open", self.completed_steps / len(self.steps)
