@@ -1,9 +1,3 @@
-# Continuation notes
+# Continuation after the security audit
 
-Last verified GitHub Actions run: `48820207124` for `f5524b0`, with backend and frontend jobs succeeding. The subsequent Camera 2/evidence commit is `da51b05`; verify its run before presenting this build.
-
-Current implementation includes continuous identity, multi-step liveness, verified MiniFASNet PAD, face/session-bound unified verification, configurable Cabin-camera hand zones, debounced simulated pedals, signed evidence links, PDF/JSON reports, and optional PostgreSQL replication.
-
-Software tasks are reconciled in `DEVELOPMENT_ROADMAP.md`. Remaining work is external physical validation, Cabin-camera zone calibration, and optional PostgreSQL connectivity with user-managed credentials. Do not represent those checks as completed in software documentation.
-
-Model cache: `%LOCALAPPDATA%\\DriveSentinel\\models`; YuNet and SFace are checksum-verified and ignored by Git.
+Start with SECURITY_AUDIT.md, THREAT_MODEL.md and docs/AUDIT_TEST_REPORT.md. Run the revised console with the per-start examiner credential in the private runtime directory. Use docs/PHYSICAL_ACCEPTANCE.md on a stationary rig. Collect consent, device configuration and measured results locally. Remaining qualification includes extended-duration resource measurements, whole-volume disk exhaustion and optional live PostgreSQL deployment. Keep private evidence outside the repository.

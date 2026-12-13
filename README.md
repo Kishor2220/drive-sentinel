@@ -12,6 +12,8 @@ The redesigned local console uses a persistent command-center sidebar with Overv
 2. Run `Test-Path .\requirements.txt`. It must say **True**. If it says **False** and you see a `drive-sentinel` subfolder, run `Set-Location .\drive-sentinel` and check again.
 3. Follow [Windows camera setup](docs/WINDOWS_M2.md) to install dependencies, choose USB or private Wi-Fi for the Android phone, and open **http://127.0.0.1:8000**. The ZIP contains the built dashboard, so you don't need Node.js to run it.
 
+On startup, the local console prompts for HTTP Basic authentication. Use the username `examiner` and the password in `.runtime/examiner-password.txt` (or your configured data directory). The password changes on each server restart. Launch with `.\start.ps1` from this checkout. Restrict the runtime directory to your Windows account.
+
 ## What this prototype includes
 
 - Independent camera acquisition for the laptop webcam and an Android camera supplied as a USB webcam or private Wi-Fi MJPEG stream. Both display in the same dashboard. A missing feed shows its status, not a substitute image.

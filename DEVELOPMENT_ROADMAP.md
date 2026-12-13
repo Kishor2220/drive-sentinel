@@ -37,3 +37,9 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [ ] Validate liveness challenges and cabin-zone behavior with a stationary mock setup.
 - [ ] Calibrate each Cabin-camera monitoring zone and validate intended/benign hand movements on the target mounting position.
 - [ ] Exercise PostgreSQL report synchronization against a protected, user-managed local database.
+
+## December security review
+
+- [x] Review PAD input against pinned source, harden lease freshness, local access, HTTP camera transport and release inputs.
+- [x] Add isolated authorization, model, concurrency and storage fault regressions.
+- [ ] Complete sustained resource and device acceptance measurements in docs/PHYSICAL_ACCEPTANCE.md.

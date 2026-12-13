@@ -36,3 +36,7 @@ Each event stores a canonical JSON body with its session ID, sequence, UTC time,
 - Low confidence, missing camera, ambiguous hand position, or liveness uncertainty should request review, not a verdict. A challenge such as blinking or turning is a **basic demo**, not proven anti-spoofing.
 - Phone adapter must be explicitly configured for the known device; no arbitrary browser-provided stream URLs, credentials in logs, public forwarding, or changes to vehicle wiring. Identify any emergency intervention as an examiner-review flag, not cheating.
 - SQLite is the edge source of truth. PostgreSQL must never gate capture; later replicate via an outbox keyed by session ID and sequence, retry safely and verify hashes after sync.
+
+## Audited runtime boundaries
+
+The production console authenticates reads, writes, downloads and WebSocket upgrades. Driver inference, candidate selection, session changes and snapshot publication share a lock. Camera URL acquisition reads a bounded multipart JPEG stream directly from its configured IPv4 endpoint. The child process watchdog supervises connection and decoder stalls. See ../THREAT_MODEL.md for key custody and timing assumptions.

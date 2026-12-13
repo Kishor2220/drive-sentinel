@@ -1,0 +1,9 @@
+# Drive Sentinel trust boundaries
+
+The examiner controls a single Windows account and runs the service on loopback. The authorization boundary protects local HTTP requests and WebSocket subscribers. Startup creates an examiner password in the runtime directory. Windows file access for that directory, the model cache and the checkout must be restricted to the examiner account. A process running with the examiner's filesystem privileges can read the credential, SQLite data, templates and signing key. Protect backups under the same policy.
+
+Camera JPEGs and uploaded photographs are untrusted. The LAN camera supplies a bounded stream over HTTP and cannot attest capture time, source integrity or hand ownership. The watchdog isolates network and native capture. The application verifies model provenance at load time and performs bounded-rate inference locally. Byte-identical freeze detection and face-box overlap provide limited continuity. A compromised endpoint can send altered images.
+
+Signed events bind session, sequence, UTC receipt, elapsed time, payload and previous hash. The final Ed25519 signature covers the session checkpoint. Checking the local public key establishes continuity with the local private key. A stolen key, replacement database plus key, deletion of an entire session or rollback to a coherent older snapshot requires an independently retained trusted key and external checkpoint to detect. UTC corrections affect displayed calendar time. Monotonic receipt and calibration estimates drive local association.
+
+PostgreSQL is an optional secondary store. The operator controls the DSN, transport policy and database privileges. SQLite remains authoritative. Session reports disclose candidate and examination information and require examiner-controlled storage. A build trusts tracked source, the dependency installation and the production UI build. Git and the archive exclude the separate runtime and model caches.

@@ -12,3 +12,8 @@ checksummed local ONNX model is installed. Active liveness alone does not
 defeat replay video, masks, injection, or deepfake attacks. See
 `CAMERA1_SECURITY_HARDENING.md` and `CAMERA1_PHYSICAL_VALIDATION.md`.
 
+
+## Audit qualification
+
+See ../THREAT_MODEL.md for local account privileges, checkpoint rollback, LAN camera trust and model limitations. Calibration uncertainty and actual sensor latency require physical measurements. The corrected PAD input invalidates accuracy conclusions drawn from earlier builds. Sustained full-load resource bounds and recovery from whole-volume exhaustion remain unmeasured.
+

@@ -33,7 +33,7 @@ The upstream demo explicitly identifies output class **1** as real. It does
 not specify print/replay meanings for classes 0 and 2; Drive Sentinel therefore
 combines those classes into `suspected_spoof` and never labels either subtype.
 Each model receives its own upstream-compatible expanded crop (2.7x or 4.0x),
-converted BGR uint8 to CHW float32 `/255`, and the application aggregates four
+converted BGR uint8 to CHW float32 in the original 0–255 range, and the application aggregates four
 observations before a live/spoof outcome. Configuration and hashes are stored
 without credentials in local runtime configuration and models remain in the
 external Drive Sentinel cache.
