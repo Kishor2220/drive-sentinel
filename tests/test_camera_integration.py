@@ -38,7 +38,11 @@ class FixtureHub:
                 else {"status":"reconnecting","url":None} for name in ("driver","cabin")}
 
     def feed(self, camera, seq):
-        frame = make_frame(camera,seq)
+        import cv2, numpy as np
+        image = np.full((48,64,3), 100 if camera == "cabin" else 150, np.uint8)
+        ok, encoded = cv2.imencode(".jpg",image)
+        assert ok
+        frame = make_frame(camera,seq,jpeg=encoded.tobytes())
         self.latest[camera] = frame
         self.callback(frame)
         return frame

@@ -15,6 +15,32 @@ for (const viewport of [{width:1366,height:768},{width:1920,height:1080}]) {
   await page.getByText('Live', {exact:true}).first().waitFor();
   for (const name of ['Overview','Live Monitoring','Candidates','Test Sessions','Evidence & Alerts','Reports','System Health','Settings']) {
     await page.getByRole('button', {name, exact:true}).click();
+    if (process.env.DRIVE_SENTINEL_DISPOSABLE === '1') {
+      const button = name => page.getByRole('button',{name,exact:true});
+      if (name === 'Live Monitoring') {
+        await button('Start session').click();
+        await page.getByRole('button',{name:/^Brake /}).click();
+        await button('Pause').click();
+        await button('Resume').click();
+        await button('End').click();
+        await button('Start session').waitFor();
+      }
+      if (name === 'Evidence & Alerts') {
+        await page.getByRole('combobox').selectOption('pedal');
+        await page.getByRole('button',{name:/Pedal pressed/i}).first().click();
+      }
+      if (name === 'Reports') {
+        await page.locator('.report-row').first().click();
+        for (const format of ['PDF','JSON']) {
+          const download = page.waitForEvent('download');
+          await page.getByRole('link',{name:'Download '+format}).click();
+          if (await (await download).failure()) throw Error(format+' download failed');
+        }
+      }
+      if (name === 'System Health') {
+        await page.getByText('Resolve the required checks below.').waitFor();
+      }
+    }
     await page.waitForTimeout(150);
     await page.screenshot({path:`${dir}/${viewport.width}-${name.replaceAll(' ','-').replaceAll('&','and')}.png`, fullPage:false});
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);

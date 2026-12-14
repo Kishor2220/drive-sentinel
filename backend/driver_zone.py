@@ -7,9 +7,13 @@ import os
 def _roi():
     try:
         values = [float(value) for value in os.environ.get("DRIVE_SENTINEL_DRIVER_ROI", "0.10,0.05,0.80,0.90").split(",")]
-        if len(values) == 4 and all(0 <= value <= 1 for value in values): return tuple(values)
-    except ValueError: pass
-    return (.10, .05, .80, .90)
+        if len(values) == 4:
+            x, y, w, h = values
+            if 0 <= x < x+w <= 1 and 0 <= y < y+h <= 1:
+                return tuple(values)
+    except ValueError:
+        pass
+    return (0., 0., 0., 0.)
 
 
 class DriverFaceTracker:
@@ -26,6 +30,9 @@ class DriverFaceTracker:
     def update(self, boxes, width, height):
         normalized = [(box[0]/width, box[1]/height, box[2]/width, box[3]/height) for box in boxes]
         rx, ry, rw, rh = self.roi
+        if rw <= 0 or rh <= 0:
+            self.reset()
+            return {"state":"invalid_driver_zone","roi":self.roi,"track_id":None,"advisory":True}
         inside = [box for box in normalized if rx <= box[0]+box[2]/2 <= rx+rw and ry <= box[1]+box[3]/2 <= ry+rh]
         if not inside:
             self._box = None

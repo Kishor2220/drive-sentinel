@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+from .privacy import protect, unprotect, decode_vector
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
@@ -36,17 +37,31 @@ class Store:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.clock = clock or time.monotonic_ns
         self.lock = threading.RLock()
-        self.db = sqlite3.connect(root / "sessions.sqlite3", check_same_thread=False)
+        path = root / "checkpoint-key.pem"
+        database = root / "sessions.sqlite3"
+        if database.exists() and database.stat().st_size and not path.is_file():
+            raise RuntimeError("Signing key missing. Restore the matching protected backup before startup.")
+        if path.exists() and (not database.is_file() or not database.stat().st_size):
+            raise RuntimeError("Ledger missing. Restore its protected backup before startup.")
+        self.db = sqlite3.connect(database, check_same_thread=False)
+        try:
+            self._initialize(root)
+        except BaseException:
+            self.db.close()
+            raise
+
+    def _initialize(self, root):
+        self.db.execute("PRAGMA secure_delete=ON")
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         path = root / "checkpoint-key.pem"
         if path.exists():
-            self.key = serialization.load_pem_private_key(path.read_bytes(), password=None)
+            self.key = serialization.load_pem_private_key(unprotect(path.read_bytes()), password=None)
         else:
             self.key = Ed25519PrivateKey.generate()
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as fp:
-                fp.write(self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+                fp.write(protect(self.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())))
         self.pub = self.key.public_key()
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS sessions (
@@ -94,6 +109,15 @@ class Store:
                     ms = max(row["elapsed_ms"], json.loads(last[0])["elapsed_ms"] if last else 0)
                 except (ValueError, TypeError, KeyError):
                     ms = row["elapsed_ms"]
+                # After a process exit the in-memory frame buffer is gone. Resolve
+                # durable requests without fabricating evidence or losing the signed chain.
+                events = [self.display_event(rec) for rec in self.rows(row["id"])]
+                resolved = {event["payload"]["pedal_seq"] for event in events
+                            if event.get("kind") == "camera_evidence_linked"}
+                for event in events:
+                    if event.get("kind") in ("pedal_pressed","pedal_released") and "evidence_request" in event["payload"] and event["seq"] not in resolved:
+                        self.append(row["id"],"camera_evidence_linked",ms,{"pedal_seq":event["seq"],
+                            "links":[{"camera":cam,"status":"missing","reason":"process_recovery"} for cam in ("driver","cabin")]})
                 self.db.execute("UPDATE sessions SET status='paused',elapsed_ms=? WHERE id=?", (ms, row["id"]))
                 self.append(row["id"], "session_recovered", ms, {"reason":"Previous process stopped; paused at last durable event."})
 
@@ -125,7 +149,7 @@ class Store:
         candidate_id, now = str(uuid4()), utc()
         with self.lock, self.db:
             self.db.execute("INSERT INTO candidates VALUES(?,?,?,?,NULL)", (candidate_id, display_name.strip(), now, now))
-            self.db.execute("INSERT INTO face_embeddings VALUES(?,?,?,?,?)", (candidate_id, 1, canonical(observation.embedding).decode(), canonical(observation.quality).decode(), now))
+            self.db.execute("INSERT INTO face_embeddings VALUES(?,?,?,?,?)", (candidate_id, 1, protect(canonical(observation.embedding)).decode(), canonical(observation.quality).decode(), now))
         return next(item for item in self.candidates() if item["id"] == candidate_id)
 
     def authenticate(self, candidate_id, observation, similarity, threshold):
@@ -139,7 +163,7 @@ class Store:
         return {"candidate": dict(candidate), "result": result, "similarity": round(similarity, 4), "threshold": threshold, "advisory": "Examiner review required; this result never automatically fails a candidate."}
 
     def enrollment_vectors(self, candidate_id):
-        return [json.loads(row[0]) for row in self.db.execute("SELECT vector FROM face_embeddings WHERE candidate_id=? ORDER BY ordinal", (candidate_id,))]
+        return [decode_vector(row[0]) for row in self.db.execute("SELECT vector FROM face_embeddings WHERE candidate_id=? ORDER BY ordinal", (candidate_id,))]
 
     def delete_candidate(self, candidate_id):
         with self.lock, self.db:

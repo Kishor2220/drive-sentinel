@@ -31,7 +31,7 @@ def main():
                     raise RuntimeError("Disposable server failed to start")
                 time.sleep(.1)
             subprocess.run(["node", "visual-check.mjs"], cwd=ROOT/"ui", check=True, timeout=150,
-                env=dict(os.environ, DRIVE_SENTINEL_TEST_URL=f"http://127.0.0.1:{port}",
+                env=dict(os.environ, DRIVE_SENTINEL_DISPOSABLE="1", DRIVE_SENTINEL_TEST_URL=f"http://127.0.0.1:{port}",
                          DRIVE_SENTINEL_TEST_PASSWORD_FILE=str(Path(root)/"examiner-password.txt")))
         finally:
             server.should_exit = True

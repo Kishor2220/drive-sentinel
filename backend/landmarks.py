@@ -42,6 +42,12 @@ class MediaPipeTasks:
                 num_hands=2, min_hand_detection_confidence=.5))
         return self._face if kind == "face" else self._hand
 
+    def close(self):
+        for task in (self._face, self._hand):
+            if task is not None:
+                task.close()
+        self._face = self._hand = None
+
     def image(self, jpeg):
         import cv2, mediapipe as mp
         import numpy as np

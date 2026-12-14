@@ -3,7 +3,7 @@ import sqlite3
 import os
 import threading
 import time
-from hashlib import sha256
+
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +18,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .local_access import LocalAccess
 from fastapi.exceptions import RequestValidationError
+from .frame_guard import FrameGuard
+from .readiness import inspect as inspect_readiness, matching_key
 from .cameras import CameraHub
 from .cameras import parse_source
 from .evidence import Evidence
@@ -103,16 +105,15 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.last_pedal_state = None
             app.state.pedal_adapter = PedalAdapter(lambda pedal, pressed, source, now: setattr(app.state, "last_pedal_state", evidence.pedal(pedal, pressed, source, now)))
             app.state.observation_boundary_ns = time.monotonic_ns()
-            previous_frames = {}
+            app.state.source_lock = asyncio.Lock()
+            app.state.frame_guard = FrameGuard()
+            app.state.storage_error = False
             def on_frame(frame):
-                evidence.record(frame)
-                stamp, fingerprint = frame.received_ns, sha256(frame.jpeg).digest()
-                previous = previous_frames.get(frame.camera)
+                stamp = frame.received_ns
                 if stamp < app.state.observation_boundary_ns:
                     return
-                if previous and (stamp <= previous[0] or fingerprint == previous[1]) or not 0 <= time.monotonic_ns() - stamp <= 2_000_000_000:
-                    raise ValueError("Stale camera observation")
-                previous_frames[frame.camera] = (stamp, fingerprint)
+                app.state.frame_guard.accept(frame, time.monotonic_ns())
+                evidence.record(frame)
                 if frame.camera == "driver":
                     with app.state.camera_security_lock:
                         inspection = None
@@ -195,6 +196,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             cameras.start(guarded_frame)
 
             async def flush_loop():
+                retry_delay = 1
                 while True:
                     await asyncio.sleep(.10)
                     with app.state.camera_security_lock:
@@ -202,9 +204,14 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                         app.state.verification.tick()
                     try:
                         flushed = evidence.flush()
-                    except (OSError, sqlite3.OperationalError):
-                        flushed = False  # Pending events remain queued for retry.
+                    except (OSError, sqlite3.DatabaseError):
+                        app.state.storage_error = True
+                        await asyncio.sleep(retry_delay)
+                        retry_delay = min(30, retry_delay * 2)
+                        continue
+                    retry_delay = 1
                     if flushed:
+                        app.state.storage_error = False
                         changed()
 
             task = asyncio.create_task(flush_loop())
@@ -217,10 +224,18 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     await task
             if cameras:
                 await asyncio.to_thread(cameras.stop)
+            if hasattr(app.state, 'landmarks'):
+                app.state.landmarks.close()
             app.state.store.db.close()
 
     app = FastAPI(title="Drive Sentinel", version="0.2.0", lifespan=lifespan)
     app.state.websocket_listeners = listeners
+
+    @app.exception_handler(sqlite3.DatabaseError)
+    @app.exception_handler(OSError)
+    async def storage_failure(request, error):
+        app.state.storage_error = True
+        return JSONResponse({"detail":"Local I/O failed. Check disk space, runtime permissions and database health."},status_code=503)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
@@ -277,6 +292,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             state["verification"] = app.state.verification.update(identity=state["identity"], liveness=state["liveness"],
                                                                     pad=state["presentation_attack"], session_id=session_id,
                                                                     track_id=state["driver_face"].get("track_id"))
+            if state["verification"]["fully_verified"] and (app.state.storage_error or
+                    not matching_key(folder/"checkpoint-key.pem", app.state.store)):
+                state["verification"] = app.state.verification.reset("Audit storage or signing key unavailable.")
             state["intervention"] = app.state.intervention_status
             state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
             return state
@@ -294,6 +312,10 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
         if status and status not in {"running", "paused", "ended"}: raise HTTPException(422, "Unknown session status filter.")
         return {"sessions": app.state.store.history(query, status)}
 
+    @app.get("/api/readiness")
+    async def readiness():
+        return await asyncio.to_thread(inspect_readiness, app.state, folder, bool(listeners))
+
     @app.get("/api/health")
     async def health():
         db_path = folder / "sessions.sqlite3"
@@ -306,11 +328,32 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
 
     @app.post("/api/cameras/config")
     async def configure_cameras(body: CameraConfiguration):
+        async with app.state.source_lock:
+            return await replace_sources(body)
+
+    async def replace_sources(body):
+        active = app.state.store.current()
+        if active and active["status"] == "running":
+            raise HTTPException(409,"Pause or end the session before changing camera sources.")
         try:
             driver, cabin = parse_source(body.driver), parse_source(body.cabin)
             if driver is not None and driver == cabin: raise ValueError("Driver and cabin sources must be different.")
             if not hasattr(app.state.cameras, "reconfigure"): raise Conflict("Camera configuration is unavailable for this test adapter.")
-            app.state.cameras.reconfigure(driver, cabin)
+            worker = asyncio.create_task(asyncio.to_thread(app.state.cameras.reconfigure, driver, cabin))
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
+            finally:
+                with app.state.camera_security_lock:
+                    app.state.observation_boundary_ns = time.monotonic_ns()
+                    app.state.frame_guard.last.clear()
+                    app.state.driver_tracker.reset()
+                    app.state.identity_monitor.reset("waiting_for_driver_frame")
+                    app.state.liveness_status = app.state.liveness.invalidate("Camera sources changed.")
+                    app.state.presentation_status = app.state.presentation.unavailable("Camera sources changed.")
+                    app.state.verification.reset("Camera sources changed.")
             changed(); return {"configured":True, "cameras":app.state.cameras.state()}
         except ValueError as exc: raise HTTPException(422, str(exc)) from exc
         except Conflict as exc: raise HTTPException(409, str(exc)) from exc
@@ -419,6 +462,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
 
     @app.post("/api/session/{action}")
     async def transition(action: Literal["start","pause","resume","end"]):
+        if app.state.source_lock.locked():
+            raise HTTPException(409, "Wait for camera configuration to finish.")
         with app.state.camera_security_lock:
             try:
                 current = app.state.evidence.action(action)
@@ -501,6 +546,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
         reader = asyncio.create_task(socket.receive())
         try:
             while True:
+                if time.monotonic() >= socket.scope["examiner_expires"]:
+                    await socket.close(code=1008)
+                    return
                 dirty.clear()
                 await socket.send_json(snapshot())
                 update = asyncio.create_task(dirty.wait())
