@@ -41,3 +41,13 @@ npm --prefix ui run build
 .\.venv\Scripts\python.exe -m tools.soak --seconds 300
 .\package.ps1 -Destination D:\ExaminerArchive\Drive-Sentinel-release.zip
 ```
+
+## V2 examiner walkthrough
+
+Open Overview after native sign-in. Select System Health and use **Check again** to inspect required items. Open Candidates to enroll with explicit consent using an image or the existing driver frame. Select the candidate there or in the Live Monitoring control deck. Confirm the selected name before starting the examination.
+
+Use the clock and session actions above the two feeds. Expand frame timing for receipt and uncertainty, and use the fullscreen controls for a larger view. Read cosine similarity, PAD, challenge progress and the verification lease separately. Camera 2 reports a zone observation and uncertain ownership. End the session only when ready to finalize it.
+
+Select a record in Test Sessions to investigate its events or open its report. Evidence & Alerts provides categories, observation status and an image inspector. Reports provides downloads, the local signing-key fingerprint and the offline export command. Compare the fingerprint with an independently retained value. Settings supports camera preview and normalized rectangle editing. Pause or end the session before saving new sources or zones.
+
+If examiner access expires, select **Sign in again** and use the current runtime credential. Keep the credential file and screenshots of real sessions private. The before/after QA collection contains only disposable fixture data.
