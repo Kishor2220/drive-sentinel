@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import monitoring_zones
 from .local_access import LocalAccess
 from fastapi.exceptions import RequestValidationError
 from .frame_guard import FrameGuard
@@ -51,6 +52,11 @@ class CandidateEnrollment(BaseModel):
 
 class CandidateProbe(BaseModel):
     image_base64: str
+
+class ZoneConfiguration(BaseModel):
+    driver: list[float]
+    cabin: dict[str, list[float]]
+
 
 class CameraConfiguration(BaseModel):
     driver: str = "off"
@@ -99,7 +105,10 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     changed()
                 return status
             app.state.update_liveness = update_liveness
-            app.state.intervention = ZoneMonitor()
+            zones = monitoring_zones.load(folder, app.state.driver_tracker.roi)
+            app.state.driver_tracker.roi = zones["driver"]
+            app.state.intervention = ZoneMonitor(zones["cabin"])
+            app.state.hand_overlay = None
             app.state.intervention_status = {"state":"not_configured", "advisory":True}
             app.state.intervention_audit_key = None
             app.state.last_pedal_state = None
@@ -124,6 +133,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                                     [list(map(float, face[:4])) for face in inspection["faces"]], inspection["width"], inspection["height"])
                             else:
                                 app.state.driver_face_status = {"state":"driver_face", "track_id":"test-adapter", "advisory":True}
+                            app.state.driver_face_status.update(frame_seq=frame.seq, receipt_at=frame.received_at)
                             if app.state.driver_face_status["state"] != "driver_face":
                                 identity_status = app.state.identity_monitor.reset(app.state.driver_face_status["state"], detail="Driver face assignment is ambiguous or unavailable.")
                                 app.state.presentation_status = app.state.presentation.unavailable("Driver face assignment is ambiguous or unavailable.")
@@ -170,6 +180,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     try:
                         result = app.state.landmarks.hands(frame.jpeg, frame.received_ns // 1_000_000)
                         app.state.intervention_status = app.state.intervention.observe(result.hand_landmarks)
+                        app.state.hand_overlay = {"frame_seq":frame.seq, "receipt_at":frame.received_at,
+                                                  "points":[[p.x, p.y] for hand in result.hand_landmarks[:2] for p in hand]} if app.state.intervention_status["state"] != "uncertain" else None
                         audit_key = (app.state.intervention_status.get("state"), app.state.intervention_status.get("zone"))
                         if audit_key != app.state.intervention_audit_key:
                             app.state.store.record_intervention(app.state.intervention_status)
@@ -295,6 +307,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             if state["verification"]["fully_verified"] and (app.state.storage_error or
                     not matching_key(folder/"checkpoint-key.pem", app.state.store)):
                 state["verification"] = app.state.verification.reset("Audit storage or signing key unavailable.")
+            state["monitoring_zones"] = {"driver":app.state.driver_tracker.roi, "cabin":app.state.intervention.zones}
+            state["hand_overlay"] = app.state.hand_overlay if app.state.intervention_status["state"] in {"clear","suspected_intrusion"} else None
             state["intervention"] = app.state.intervention_status
             state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
             return state
@@ -325,6 +339,32 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 "database":{"available":db_path.exists(), "bytes":db_path.stat().st_size if db_path.exists() else 0},
                 "storage":{"runtime_bytes":sum(path.stat().st_size for path in folder.glob("*") if path.is_file())},
                 "synchronization":{"configured":bool(os.environ.get("DRIVE_SENTINEL_POSTGRES_DSN")), "driver_available":__import__("importlib").util.find_spec("psycopg") is not None}}
+
+    @app.post("/api/cameras/zones")
+    async def configure_zones(body: ZoneConfiguration):
+        with app.state.camera_security_lock:
+            active = app.state.store.current()
+            if active and active["status"] == "running":
+                raise HTTPException(409, "Pause or end the session before changing zones.")
+            try:
+                config = monitoring_zones.validate(body.driver, body.cabin)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            monitoring_zones.save(folder, config)
+            app.state.observation_boundary_ns = time.monotonic_ns()
+            app.state.driver_tracker.roi = body.driver
+            app.state.driver_tracker.reset()
+            app.state.driver_face_status = {"state":"waiting_for_driver_frame"}
+            app.state.hand_overlay = None
+            app.state.intervention = ZoneMonitor(body.cabin)
+            app.state.intervention_status = {"state":"unavailable", "advisory":True}
+            app.state.intervention_audit_key = None
+            app.state.identity_monitor.reset("waiting_for_driver_frame")
+            app.state.presentation_status = app.state.presentation.unavailable("Monitoring zones changed.")
+            app.state.liveness_status = app.state.liveness.invalidate("Monitoring zones changed.")
+            app.state.verification.reset("Monitoring zones changed.")
+            changed()
+            return config
 
     @app.post("/api/cameras/config")
     async def configure_cameras(body: CameraConfiguration):
