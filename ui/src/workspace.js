@@ -1,0 +1,114 @@
+export const titleCase = (value) =>
+  String(value ?? "Unavailable")
+    .replaceAll("_", " ")
+    .replace(/^./, (c) => c.toUpperCase());
+export const shortId = (value) => String(value || "").slice(0, 10);
+export function category(kind = "") {
+  if (kind.includes("pedal")) return "Simulated pedal";
+  if (kind.includes("identity")) return "Identity";
+  if (kind.includes("liveness")) return "Liveness";
+  if (kind.includes("intervention") || kind.startsWith("cabin_zone"))
+    return "Cabin zone";
+  if (kind.includes("presentation")) return "Anti-spoofing";
+  if (kind.includes("evidence") || kind.includes("camera"))
+    return "Camera evidence";
+  return "Session";
+}
+export function describe(event) {
+  const p = event.payload || {};
+  return p.state
+    ? titleCase(p.state) + (p.zone ? " · " + p.zone : "")
+    : titleCase(event.kind) + (p.pedal ? " · " + p.pedal : "");
+}
+export function verificationDeadline(snapshot, received = Date.now()) {
+  if (
+    !snapshot?.verification?.fully_verified ||
+    snapshot.session?.status !== "running"
+  )
+    return 0;
+  const s = snapshot.snapshot_monotonic,
+    v = snapshot.verification,
+    p = snapshot.presentation_attack,
+    i = snapshot.identity;
+  if (
+    !Number.isFinite(s) ||
+    !Number.isFinite(v.expires_in_s) ||
+    !Number.isFinite(p?.observed_at) ||
+    !Number.isFinite(i?.observed_at)
+  )
+    return 0;
+  const origin = Math.min(received, Date.parse(snapshot.clock_at));
+  return (
+    origin +
+    1000 *
+      Math.min(v.expires_in_s, 2 - (s - p.observed_at), 5 - (s - i.observed_at))
+  );
+}
+export function sameFrame(overlay, frame) {
+  return (
+    !!overlay &&
+    !!frame &&
+    overlay.frame_seq != null &&
+    String(overlay.frame_seq) === frame.seq &&
+    Math.abs(Date.parse(overlay.receipt_at) - frame.receipt) <= 1
+  );
+}
+export function filterSessions(rows, query, status, date) {
+  return rows.filter(
+    (r) =>
+      (!status || r.status === status) &&
+      (!date || new Date(r.started_at).toLocaleDateString("en-CA") === date) &&
+      [r.id, ...(r.candidates || [])]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase()),
+  );
+}
+
+/** Cap independent live observations even while the transport is silent. */
+export function displayObservations(snapshot, now = Date.now()) {
+  if (!snapshot) return { snapshot, next: null };
+  const origin = Date.parse(snapshot.clock_at);
+  const observationEnd = (stamp, limit) =>
+    Number.isFinite(stamp)
+      ? origin + (stamp + limit - snapshot.snapshot_monotonic) * 1000
+      : 0;
+  let result = snapshot;
+  const deadlines = [];
+  for (const [field, positive, limit] of [
+    ["identity", snapshot.identity?.confirmed, 5],
+    ["presentation_attack", snapshot.presentation_attack?.state === "live", 2],
+  ]) {
+    if (!positive) continue;
+    const end = observationEnd(snapshot[field].observed_at, limit);
+    if (end > now) deadlines.push(end);
+    else
+      result = {
+        ...result,
+        [field]: {
+          ...snapshot[field],
+          state: "stale",
+          confirmed: false,
+          similarity: null,
+        },
+      };
+  }
+  if (snapshot.verification?.fully_verified) {
+    if (snapshot.displayDeadline > now && result === snapshot)
+      deadlines.push(snapshot.displayDeadline);
+    else
+      result = {
+        ...result,
+        displayDeadline: 0,
+        verification: {
+          ...snapshot.verification,
+          fully_verified: false,
+          reason: "Fresh observations required.",
+        },
+      };
+  }
+  return {
+    snapshot: result,
+    next: deadlines.length ? Math.min(...deadlines) : null,
+  };
+}

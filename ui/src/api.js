@@ -2,8 +2,9 @@ export async function request(path, body) {
   const options = body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
   };
-  const response = await fetch(path, {...options, cache: 'no-store', signal: AbortSignal.timeout(5000)});
+  const response = await fetch(path, {...options, cache: 'no-store', signal: AbortSignal.timeout(path === '/api/readiness' || path.startsWith('/api/report/') ? 30000 : 5000)});
   const data = await response.json().catch(() => null);
+  if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new Event('examiner-expired'));
   if (!response.ok || !data) throw Error(typeof data?.detail === 'string' ? data.detail : 'Local backend unavailable. Check the server and try again.');
   return data;
 }

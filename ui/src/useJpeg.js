@@ -39,7 +39,7 @@ export function useJpeg(url) {
         activeUrl = pendingUrl;
         pendingUrl = null;
         lastSeq = seq;
-        setView({endpoint:url, image:activeUrl, age:age == null ? null : smoothAge, seq, receipt: receipt != null && /^\d+(?:\.\d+)?$/.test(receipt) ? Number(receipt) : null});
+        setView({endpoint:url, image:activeUrl, width:image.naturalWidth, height:image.naturalHeight, age:age == null ? null : smoothAge, seq, receipt: receipt != null && /^\d+(?:\.\d+)?$/.test(receipt) ? Number(receipt) : null});
       } catch {
         if (!stopped) {
           if (activeUrl) URL.revokeObjectURL(activeUrl);
