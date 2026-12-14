@@ -27,7 +27,7 @@ flowchart LR
 
 ## Audit model
 
-Each event stores a canonical JSON body with its session ID, sequence, UTC time, elapsed milliseconds, type, payload and previous hash. The server signs the end-of-session checkpoint, committing to session ID, event count and chain head. The report checks order, links, hashes and the final signature. An in-progress chain has no final signature yet. The running demo stores its private key locally without a passphrase, using restrictive file creation on systems that support POSIX permissions. Keep it in an account-private folder on Windows and never share it. A local signing key does not protect against a fully compromised machine, rollback of a complete signed snapshot, or deleted sessions. Multi-session independent anchoring and key separation are later work.
+Each event stores a canonical JSON body with its session ID, sequence, UTC time, elapsed milliseconds, type, payload and previous hash. The server signs the end-of-session checkpoint, committing to session ID, event count and chain head. The report checks order, links, hashes and the final signature. An in-progress chain has no final signature yet. New Windows keys use current-user DPAPI. The separate offline verifier checks finalized sessions against a retained manifest and public-key fingerprint. The local report alone cannot establish rollback resistance. See ../CHECKPOINT_VERIFICATION.md.
 
 ## Privacy and safety
 

@@ -42,4 +42,5 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 
 - [x] Review PAD input against pinned source, harden lease freshness, local access, HTTP camera transport and release inputs.
 - [x] Add isolated authorization, model, concurrency and storage fault regressions.
-- [ ] Complete sustained resource and device acceptance measurements in docs/PHYSICAL_ACCEPTANCE.md.
+- [x] Synthetic dual-stream soak, independent checkpoints, readiness checks, offline evaluation tools and storage-fault regressions (RELIABILITY_REPORT.md).
+- [ ] Complete target-device measurements and participant trials in docs/PHYSICAL_ACCEPTANCE.md.

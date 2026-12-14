@@ -22,4 +22,4 @@ The MiniVision inference adapter uses the NumPy branch of the project's own ToTe
 
 ## Residual scope
 
-Optical replay, lookalike performance, digitally altered freezes, camera movement, long-duration resource behavior and full-disk recovery require further measurement. The local signing key and data share a trust domain. No independent anchor currently detects a coherent rollback. PostgreSQL live replication requires a configured endpoint. See THREAT_MODEL.md and docs/PHYSICAL_ACCEPTANCE.md.
+Optical replay, lookalike performance, digitally altered freezes, camera movement, long-duration resource behavior and full-disk recovery require further measurement. The local signing key and data share a trust domain. The offline verifier now detects rollback affecting finalized sessions listed in an independently retained manifest when its fingerprint and manifest identity are trusted. See CHECKPOINT_VERIFICATION.md and RELIABILITY_REPORT.md. PostgreSQL live replication requires a configured endpoint. See THREAT_MODEL.md and docs/PHYSICAL_ACCEPTANCE.md.

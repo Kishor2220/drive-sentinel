@@ -2,6 +2,8 @@
 
 A local examiner dashboard for **stationary mock driving tests**. Milestone 2 adds two OpenCV camera feeds and camera evidence for simulated pedal actions. There is no paid service, cloud deployment, or purchase required.
 
+Start with [the Windows examiner runbook](FINAL_DEMO_GUIDE.md), [release measurements](RELIABILITY_REPORT.md), and [independent checkpoint verification](CHECKPOINT_VERIFICATION.md).
+
 ## Examiner console
 
 The redesigned local console uses a persistent command-center sidebar with Overview, Live Monitoring, Candidates, Test Sessions, Evidence & Alerts, Reports, System Health, and Settings. It keeps one local WebSocket connection while navigating between pages. Live Monitoring presents both real camera feeds, session controls, advisory identity/liveness/intervention state, a compact audit timeline, and simulated pedal inputs without implying that any input is physical detection.

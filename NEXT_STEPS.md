@@ -1,3 +1,3 @@
-# Continuation after the security audit
+# Physical evaluation handoff
 
-Start with SECURITY_AUDIT.md, THREAT_MODEL.md and docs/AUDIT_TEST_REPORT.md. Run the revised console with the per-start examiner credential in the private runtime directory. Use docs/PHYSICAL_ACCEPTANCE.md on a stationary rig. Collect consent, device configuration and measured results locally. Remaining qualification includes extended-duration resource measurements, whole-volume disk exhaustion and optional live PostgreSQL deployment. Keep private evidence outside the repository.
+Use FINAL_DEMO_GUIDE.md for startup and readiness, docs/PHYSICAL_ACCEPTANCE.md for the stationary trials and AI_EVALUATION_GUIDE.md for measurement. Keep physical results pending until observed. Export the final session manifest using CHECKPOINT_VERIFICATION.md and retain its fingerprint and digest independently. RELIABILITY_REPORT.md records the software tests, soak workload, limitations and recovery cases. A larger repeated-participant study, overnight target-machine soak and live PostgreSQL deployment still require local evaluation.

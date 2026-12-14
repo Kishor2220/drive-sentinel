@@ -1,6 +1,6 @@
 # December 13 software verification
 
-Local Windows regression run on the disposable checkout used Python 3.13, the installed project environment and synthetic camera streams. The suite includes temporary SQLite databases, a blocked writer, concurrent starts, malformed input, credential rotation, WebSocket tickets, PAD tensor comparison, stale evidence, media integrity and native worker reconnects. Run `python -m unittest discover -s tests -v`. There are 57 backend tests and 12 Node tests at this revision.
+Local Windows regression run on the disposable checkout used Python 3.13, the installed project environment and synthetic camera streams. The suite includes temporary SQLite databases, a blocked writer, concurrent starts, malformed input, credential rotation, WebSocket tickets, PAD tensor comparison, stale evidence, media integrity and native worker reconnects. Run `python -m unittest discover -s tests -v`. At the December 13 audit revision there were 57 backend tests and 12 Node tests. Current results are in ../RELIABILITY_REPORT.md.
 
 The production Vite build succeeded. Edge loaded an authenticated production console, received live WebSocket state and visited all eight pages at 1366×768 and 1920×1080. The check captured sixteen local screenshots and checked horizontal overflow and page errors. The fixture disabled both physical cameras. Extended interactive and hardware qualification remains pending.
 
