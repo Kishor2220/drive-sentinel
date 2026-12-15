@@ -44,3 +44,9 @@ Status is updated only after code, tests, commit, push, and hosted CI verificati
 - [x] Add isolated authorization, model, concurrency and storage fault regressions.
 - [x] Synthetic dual-stream soak, independent checkpoints, readiness checks, offline evaluation tools and storage-fault regressions (RELIABILITY_REPORT.md).
 - [ ] Complete target-device measurements and participant trials in docs/PHYSICAL_ACCEPTANCE.md.
+
+## Frontend V2 release
+
+- [x] Map examiner features to authenticated backend capabilities and document the design system.
+- [x] Integrate the eight-page console, frame-bound overlays, verification expiry, historical record inspection, readiness and persistent camera zones.
+- [x] Complete software regressions, the four-viewport Edge interaction matrix, review screenshots, production build, hosted CI and extracted Windows release validation. NEXT_STEPS.md records the release commit and checksums.
