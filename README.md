@@ -4,6 +4,16 @@ A local examiner dashboard for **stationary mock driving tests**. Milestone 2 ad
 
 Start with [the Windows examiner runbook](FINAL_DEMO_GUIDE.md), [release measurements](RELIABILITY_REPORT.md), and [independent checkpoint verification](CHECKPOINT_VERIFICATION.md).
 
+## Project at a glance
+
+The engineering challenge is to preserve reviewable event evidence when a camera feed drops out, while recording and reporting a session locally.
+
+- **Event pipeline:** FastAPI, SQLite and WebSocket updates; simulated brake/clutch events use a shared host clock.
+- **Evidence pipeline:** OpenCV camera acquisition, nearest receipt-time frames, explicit missing-frame status, and Ed25519-signed audit checkpoints.
+- **Recorded software qualification:** 68 backend tests, 12 frontend tests and a production Vite build, as documented in the [release report](RELIABILITY_REPORT.md). Synthetic workloads and disabled-camera browser checks are not physical hardware or biometric validation.
+
+**[Try the browser walkthrough](https://kishor2220.github.io/#projects) · [Run a standalone timing example](https://github.com/Kishor2220/Kishor2220/blob/main/examples/sync.py) · [Read the release qualification](RELIABILITY_REPORT.md)**
+
 ## Examiner console
 
 The redesigned local console uses a persistent command-center sidebar with Overview, Live Monitoring, Candidates, Test Sessions, Evidence & Alerts, Reports, System Health, and Settings. It keeps one local WebSocket connection while navigating between pages. Live Monitoring presents both real camera feeds, session controls, advisory identity/liveness/intervention state, a compact audit timeline, and simulated pedal inputs without implying that any input is physical detection.
