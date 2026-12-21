@@ -22,3 +22,24 @@ Use a consented test session on a parked mock rig. Record release commit, camera
 | Report downloads | Same ended disposable session | Download PDF and JSON, compare session, duration and events | IDs, summary counts and integrity agree. Record any missing or clipped details. | Pending |
 
 Before the first trial, sign in and refresh System Health → Pre-test readiness. Record camera IDs, model pins, mount, calibration, commit and consent in private examiner notes. Repeat the full matrix under each declared lighting and placement condition. For every trial record an anonymous trial code, independent truth, actual outcome, elapsed time, sample count and any missing observations. After the session export the manifest, verify a protected copy independently, and compare the dashboard report. Mark incomplete rows pending. See ../AI_EVALUATION_GUIDE.md and ../FINAL_DEMO_GUIDE.md.
+
+## Machine-readable completion tracker
+
+The tracker is an optional standard-library CLI for recording the 16 checklist rows per planned condition. It does not evaluate camera footage, measure accuracy, or certify a release. Use a private directory outside the checkout; never commit trial records, participant information or images. Use anonymous condition labels and observation references. Retain the original release SHA and planned conditions independently before testing.
+
+From the repository root in PowerShell, set the full SHA of the application actually being tested (for a source checkout, `git rev-parse HEAD`; for a packaged release, use its recorded application commit):
+
+```powershell
+$release = git rev-parse HEAD
+$worksheet = 'D:\ExaminerArchive\physical-acceptance.csv'
+python -m tools.physical_acceptance init $worksheet --release $release --condition even-light --condition low-light
+```
+
+The parent directory must already exist and be private. Choose labels that match the planned lighting and camera placement conditions. Every row starts pending. Edit only status and observation: use pending, pass or fail; a pass or fail requires a nonempty examiner observation. Continue to use the separate AI evaluation worksheet for trial-level counts, uncertainty and latency.
+
+```powershell
+python -m tools.physical_acceptance check $worksheet --release $release --condition even-light --condition low-light
+$LASTEXITCODE
+```
+
+Use the same full SHA and all originally planned conditions. Exit 0 means every expected row has an examiner-recorded pass, 1 means failed, pending or missing rows remain, and 2 indicates invalid input or an I/O error. Initialization refuses to overwrite an existing worksheet. The JSON summary omits observation text but includes condition labels; keep it private too. A completed checklist is not evidence of biometric accuracy, production suitability or independent approval. The tracker does not prevent deliberate editing of a worksheet.
