@@ -2,6 +2,7 @@
 from io import BytesIO
 import importlib.util
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -72,6 +73,15 @@ class LightingIntegrationTests(unittest.TestCase):
         self.engine.similarity.return_value = 1.
 
     def feed(self, camera, seq, data):
+        previous = self.hub.latest.get(camera)
+        # Python 3.11 on Windows can report identical monotonic ticks for
+        # immediately adjacent fixture calls. Wait for a distinct receipt,
+        # preserving the real guard rather than bypassing its order check.
+        deadline = time.perf_counter() + 1
+        while previous is not None and time.monotonic_ns() <= previous.received_ns:
+            if time.perf_counter() > deadline:
+                self.fail("Fixture clock did not advance.")
+            time.sleep(.002)
         frame = make_frame(camera, seq, jpeg=data)
         self.hub.latest[camera] = frame
         self.hub.callback(frame)
