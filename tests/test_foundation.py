@@ -295,6 +295,7 @@ class FoundationTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): pass
             def execute(self, *args): calls.append(args)
+            def fetchone(self): return (True,)
         class Conn:
             def __enter__(self): return self
             def __exit__(self, *args): pass
@@ -302,7 +303,7 @@ class FoundationTests(unittest.TestCase):
         report = {"session":{"id":"s", "status":"ended"}, "events":[{"seq":1,"hash":"h"}],
                   "integrity":{"valid":True, "signature_valid":True}}
         self.assertEqual(PostgresSync("postgresql://local", connect=lambda _:Conn()).sync_report(report)["events"], 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_postgres_sync_rejects_unverified_or_running_reports(self):
         sync = PostgresSync("postgresql://local", connect=lambda _:None)
