@@ -19,3 +19,18 @@ Run [M2 on Windows](WINDOWS_M2.md). Verify the built-in webcam and Android phone
 - The cabin frame arrives 190 ms after its capture. It fills the existing event without adding a second brake row.
 - Brake at 6,000 ms with only a nearby frame in Session B: show missing after the window is closed. Receipt-only frames do not get inferred capture times.
 - Feed the frames back in different arrival orders and get the same final matches. This tests the matcher, not physical clock accuracy.
+
+## PostgreSQL replica qualification
+
+The optional replica remains subordinate to the signed SQLite ledger. Repeated synchronization of identical events is idempotent; a differing stored event for the same ID is rejected and the transaction rolls back. Existing conflicting records are not automatically overwritten or deleted. Investigate and preserve the conflicting replica separately before attempting recovery.
+
+The PostgreSQL integration suite uses synthetic signed SQLite sessions and creates a unique temporary schema per test. GitHub Actions provisions a disposable PostgreSQL 17 service. To repeat the suite locally, create a dedicated disposable database (not your real replica), install the optional driver, and set only the test DSN in a private shell:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install "psycopg[binary]>=3.2,<4"
+$env:DRIVE_SENTINEL_TEST_POSTGRES_DSN = 'YOUR_DISPOSABLE_TEST_DSN'
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_postgres_integration.py -v
+Remove-Item Env:DRIVE_SENTINEL_TEST_POSTGRES_DSN
+```
+
+The test database role must be permitted to create schemas. With no test DSN, the integration tests explicitly skip. A successful CI run qualifies these synthetic cases on the CI service only; target Windows PostgreSQL setup and physical acceptance remain pending.
