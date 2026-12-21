@@ -35,3 +35,29 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: ds_test
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: ds_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ds_test -d ds_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DRIVE_SENTINEL_TEST_POSTGRES_DSN: postgresql://ds_test:disposable_ci_only@127.0.0.1:5432/ds_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install "cryptography==50.0.0" "psycopg[binary]>=3.2,<4"
+      - run: python -m unittest discover -s tests -p test_postgres_integration.py -v
