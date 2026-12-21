@@ -20,6 +20,7 @@ from . import monitoring_zones
 from .local_access import LocalAccess
 from fastapi.exceptions import RequestValidationError
 from .frame_guard import FrameGuard
+from . import lighting
 from .readiness import inspect as inspect_readiness, matching_key
 from .cameras import CameraHub
 from .cameras import parse_source
@@ -117,13 +118,56 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             app.state.observation_boundary_ns = time.monotonic_ns()
             app.state.source_lock = asyncio.Lock()
             app.state.frame_guard = FrameGuard()
+            app.state.lighting = {key: lighting.unavailable() for key in ("driver", "cabin")}
             app.state.storage_error = False
+            def update_lighting(camera, quality, frame=None, scope="frame"):
+                previous = app.state.lighting[camera]
+                app.state.lighting[camera] = quality | {"scope":scope, "frame_seq":frame.seq if frame else None}
+                if (previous.get("state"), previous.get("scope")) != (quality["state"], scope):
+                    changed()
+
+            def reject_observation(camera, detail, state="image_quality_unavailable"):
+                if camera == "driver":
+                    if (app.state.driver_face_status.get("state") == state
+                            and app.state.identity_monitor.status.get("state") == state
+                            and app.state.identity_monitor.status.get("detail") == detail
+                            and app.state.presentation_status.get("state") == "unavailable"
+                            and app.state.liveness.state == "not_started"):
+                        return
+                    app.state.driver_tracker.reset()
+                    app.state.driver_face_status = {"state":state, "advisory":True}
+                    app.state.identity_monitor.reset(state, detail=detail)
+                    app.state.presentation_status = app.state.presentation.unavailable(detail)
+                    update_liveness(app.state.liveness.invalidate(detail))
+                    app.state.verification.reset(detail)
+                else:
+                    if (app.state.intervention_status.get("state") == state
+                            and app.state.intervention_status.get("detail") == detail
+                            and app.state.hand_overlay is None):
+                        return
+                    app.state.intervention.reset()
+                    app.state.hand_overlay = None
+                    app.state.intervention_status = {"state":state, "detail":detail, "advisory":True,
+                                                     "detected_hands":None, "pose_status":"unavailable"}
+                    key = (state, None, None, None, None, "unavailable")
+                    if key != app.state.intervention_audit_key:
+                        app.state.store.record_intervention(app.state.intervention_status)
+                        app.state.intervention_audit_key = key
+                changed()
+
             def on_frame(frame):
                 stamp = frame.received_ns
                 if stamp < app.state.observation_boundary_ns:
                     return
-                app.state.frame_guard.accept(frame, time.monotonic_ns())
-                evidence.record(frame)
+                exposure = app.state.frame_guard.accept(frame, time.monotonic_ns())
+                evidence.record(frame)  # The original JPEG is always retained, even in poor light.
+                quality = lighting.assess(exposure)
+                if not quality["usable"]:
+                    update_lighting(frame.camera, quality, frame)
+                    reject_observation(frame.camera, quality["detail"])
+                    return
+                if frame.camera == "cabin":
+                    update_lighting("cabin", quality, frame)
                 if frame.camera == "driver":
                     with app.state.camera_security_lock:
                         inspection = None
@@ -135,6 +179,22 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                             else:
                                 app.state.driver_face_status = {"state":"driver_face", "track_id":"test-adapter", "advisory":True}
                             app.state.driver_face_status.update(frame_seq=frame.seq, receipt_at=frame.received_at)
+                            box = app.state.driver_face_status.get("box")
+                            if box:
+                                face_quality = lighting.assess(exposure, box)
+                                # A warning on either the frame or detected face is useful;
+                                # a severely clipped face cannot produce a positive assertion.
+                                if not face_quality["usable"] or face_quality["state"] != "no_extreme_exposure":
+                                    quality = face_quality
+                                    scope = "face"
+                                else:
+                                    scope = "frame"
+                                update_lighting("driver", quality, frame, scope)
+                                if not quality["usable"]:
+                                    reject_observation("driver", quality["detail"])
+                                    return
+                            else:
+                                update_lighting("driver", quality, frame)
                             if app.state.driver_face_status["state"] != "driver_face":
                                 identity_status = app.state.identity_monitor.reset(app.state.driver_face_status["state"], detail="Driver face assignment is ambiguous or unavailable.")
                                 app.state.presentation_status = app.state.presentation.unavailable("Driver face assignment is ambiguous or unavailable.")
@@ -154,6 +214,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                                 if "observed_at" in app.state.presentation_status:
                                     app.state.presentation_status["observed_at"] = min(stamp / 1e9, app.state.presentation_status["observed_at"])
                         except IdentityError as exc:
+                            update_lighting("driver", quality, frame)
                             identity_status = app.state.identity_monitor.reset("uncertain", detail=str(exc))
                             app.state.presentation_status = app.state.presentation.unavailable(str(exc))
                     # A completed action belongs to the face that completed it;
@@ -215,16 +276,9 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     try:
                         on_frame(frame)
                     except Exception:
-                        if frame.camera == "driver":
-                            app.state.driver_tracker.reset()
-                            app.state.driver_face_status = {"state":"unavailable"}
-                            app.state.liveness_status = app.state.liveness.invalidate("Driver inference unavailable.")
-                            app.state.presentation_status = app.state.presentation.unavailable("Driver inference unavailable.")
-                            app.state.identity_monitor.reset("uncertain", detail="Driver inference unavailable.")
-                        else:
-                            app.state.intervention.reset()
-
-                            app.state.intervention_status = {"state":"unavailable", "advisory":True}
+                        detail = "Camera observation unavailable or inference failed."
+                        update_lighting(frame.camera, lighting.unavailable(detail))
+                        reject_observation(frame.camera, detail, state="unavailable")
             cameras.start(guarded_frame)
 
             async def flush_loop():
@@ -303,6 +357,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             state["cameras"] = app.state.evidence.view_cameras(app.state.cameras)
             # A missing or stale frame cannot carry a prior positive assertion.
             if app.state.cameras.get_latest("driver") is None:
+                app.state.lighting["driver"] = lighting.unavailable()
                 app.state.identity_monitor.driver_unavailable()
                 app.state.driver_tracker.reset()
                 app.state.driver_face_status = {"state":"camera_unavailable", "advisory":True}
@@ -310,11 +365,13 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 if app.state.liveness.state == "completed":
                     app.state.liveness_status = app.state.liveness.invalidate("Driver camera disconnected.")
             if app.state.cameras.get_latest("cabin") is None:
+                app.state.lighting["cabin"] = lighting.unavailable()
                 app.state.intervention.reset()
 
                 status = "not_configured" if state["cameras"]["cabin"]["status"] == "disabled" else "unavailable"
                 app.state.intervention_status = {"state":status, "advisory":True}
                 app.state.intervention_audit_key = None
+            state["lighting"] = dict(app.state.lighting)
             state["snapshot_monotonic"] = time.monotonic()
             state["identity"] = app.state.identity_monitor.status
             state["liveness"] = app.state.liveness_status
@@ -373,6 +430,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 raise HTTPException(422, str(exc)) from exc
             monitoring_zones.save(folder, config)
             app.state.observation_boundary_ns = time.monotonic_ns()
+            app.state.lighting = {key: lighting.unavailable() for key in ("driver", "cabin")}
             app.state.driver_tracker.roi = body.driver
             app.state.driver_tracker.reset()
             app.state.driver_face_status = {"state":"waiting_for_driver_frame"}
@@ -410,6 +468,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 with app.state.camera_security_lock:
                     app.state.observation_boundary_ns = time.monotonic_ns()
                     app.state.frame_guard.last.clear()
+                    app.state.lighting = {key: lighting.unavailable() for key in ("driver", "cabin")}
                     app.state.intervention.reset()
                     app.state.intervention_status = {"state":"unavailable", "advisory":True}
                     app.state.intervention_audit_key = None
@@ -535,6 +594,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 app.state.observation_boundary_ns = time.monotonic_ns()
                 app.state.pedal_adapter.states = dict(current["pedals"])
                 if action in {"start", "pause", "resume", "end"}:
+                    app.state.lighting = {key: lighting.unavailable() for key in ("driver", "cabin")}
                     app.state.identity_monitor.reset("waiting_for_driver_frame")
                     app.state.driver_tracker.reset()
                     app.state.intervention_audit_key = None

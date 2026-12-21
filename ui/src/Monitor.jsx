@@ -203,6 +203,18 @@ export function Monitor({ s, run, accept, busy, go, notify }) {
                 </>
               )}
             </div>
+            <div className="feed-caption" aria-live="polite">
+              <Activity size={14} />
+              {s?.lighting?.[key]?.state === "no_extreme_exposure" ? (
+                <>Lighting: no extreme exposure detected</>
+              ) : (
+                <>
+                  Lighting: {titleCase(s?.lighting?.[key]?.state || "unavailable")}
+                  {s?.lighting?.[key]?.scope === "face" ? " (face)" : ""}
+                  {s?.lighting?.[key]?.detail ? " · " + s.lighting[key].detail : ""}
+                </>
+              )}
+            </div>
           </div>
         ))}
       </div>

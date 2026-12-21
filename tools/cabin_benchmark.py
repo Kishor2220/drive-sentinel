@@ -159,6 +159,8 @@ def main(argv=None):
     parser.add_argument("labels")
     parser.add_argument("--engine",choices=("mediapipe","wholebody"),required=True)
     parser.add_argument("--driver-side",choices=("left","right"),required=True)
+    parser.add_argument("--lighting-enhancement", choices=("off", "adaptive"), default="off",
+                        help="Experimental dim-frame preprocessing; never changes live evidence")
     parser.add_argument("--det")
     parser.add_argument("--det-sha256")
     parser.add_argument("--pose")
@@ -176,13 +178,20 @@ def main(argv=None):
     init_ms = (perf_counter()-started)*1000
     results = []
     errors = {}
+    enhancement_frames = 0
     try:
         for frame,stamp,driver,instructor in rows:
             data = frame.read_bytes()
             dataset.update(json.dumps([stamp,driver,instructor,hashlib.sha256(data).hexdigest()]).encode())
             started = perf_counter()
             try:
-                pred = engine.observe(data,stamp)
+                if args.lighting_enhancement == "adaptive":
+                    from backend.lighting import enhance_for_replay
+                    inference_data = enhance_for_replay(data)
+                    enhancement_frames += int(inference_data != data)
+                else:
+                    inference_data = data
+                pred = engine.observe(inference_data,stamp)
             except Exception as exc:
                 name = type(exc).__name__
                 errors[name] = errors.get(name,0)+1
@@ -193,6 +202,7 @@ def main(argv=None):
     report = summarize(results)
     report.update(engine=args.engine,driver_side=args.driver_side,dataset_sha256=dataset.hexdigest(),
                   model_sha256=engine.hashes,initialization_ms=init_ms,error_types=errors,
+                  lighting_enhancement=args.lighting_enhancement,enhanced_frames=enhancement_frames,
                   qualification="Recorded frame experiment; no live FPS or physical-contact claim")
     print(json.dumps(report,indent=2,allow_nan=False))
     return 1 if report["unavailable_frames"] else 0
