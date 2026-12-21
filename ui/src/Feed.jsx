@@ -84,7 +84,8 @@ export function Feed({ id, data, face, hand, zones, onSettings }) {
               {!driver && current && hand.tracks?.map((track) => (
                 <text key={track.id} x={track.wrist[0]} y={track.wrist[1]}
                   fontSize=".025" fill="#fff" stroke="#111" strokeWidth=".001">
-                  H{track.id}
+                  H{track.id}{track.seat_association === "driver" ? " D?" :
+                    track.seat_association === "instructor" ? " I?" : ""}
                 </text>
               ))}
             </svg>

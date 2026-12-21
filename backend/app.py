@@ -31,6 +31,7 @@ from .presentation import PresentationAttackDetector, load_configuration
 from .verification import UnifiedVerification
 from .driver_zone import DriverFaceTracker
 from .intervention import ZoneMonitor
+from .cabin_pose import associate
 from .pedals import PedalAdapter
 from .postgres_sync import PostgresSync, SyncRejected, SyncUnavailable
 from .store import Conflict, Store
@@ -179,12 +180,27 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 if frame.camera == "cabin":
                     try:
                         result = app.state.landmarks.hands(frame.jpeg, frame.received_ns // 1_000_000)
-                        app.state.intervention_status = app.state.intervention.observe(result.hand_landmarks, frame.received_ns // 1_000_000)
+                        roles = None
+                        pose_status = "not_configured"
+                        if app.state.landmarks.pose_path and app.state.landmarks.driver_side in {"left", "right"}:
+                            try:
+                                poses = app.state.landmarks.cabin_poses(frame.jpeg, frame.received_ns // 1_000_000)
+                                roles = associate(result.hand_landmarks, poses, app.state.landmarks.driver_side)
+                                pose_status = "observed" if any(role != "uncertain" for role in roles) else "uncertain"
+                            except Exception:
+                                # Optional pose failure must not stop hand counting or
+                                # retain a previous seat association.
+                                pose_status = "unavailable"
+                        app.state.intervention_status = app.state.intervention.observe(
+                            result.hand_landmarks, frame.received_ns // 1_000_000, roles)
+                        app.state.intervention_status["pose_status"] = pose_status
                         app.state.hand_overlay = {"frame_seq":frame.seq, "receipt_at":frame.received_at,
                                                   "points":[[p.x, p.y] for hand in result.hand_landmarks for p in hand],
                                                   "tracks":app.state.intervention_status.get("tracks", [])} if app.state.intervention_status["state"] != "uncertain" else None
                         audit_key = (app.state.intervention_status.get("state"), app.state.intervention_status.get("zone"),
-                                     app.state.intervention_status.get("detected_hands"), app.state.intervention_status.get("extra_hands"))
+                                     app.state.intervention_status.get("detected_hands"), app.state.intervention_status.get("extra_hands"),
+                                     app.state.intervention_status.get("instructor_zone"),
+                                     app.state.intervention_status.get("pose_status"))
                         if audit_key != app.state.intervention_audit_key:
                             app.state.store.record_intervention(app.state.intervention_status)
                             app.state.intervention_audit_key = audit_key

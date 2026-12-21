@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
+import os
+import re
 from tools.fetch_models import default_cache, check_runtime_model
 
 
@@ -13,7 +16,10 @@ class MediaPipeTasks:
         cache = default_cache()
         self.face_model = Path(face_model or cache / "face_landmarker-1")
         self.hand_model = Path(hand_model or cache / "hand_landmarker-1")
-        self._face = self._hand = None
+        self._face = self._hand = self._pose = None
+        self.pose_path = os.environ.get("DRIVE_SENTINEL_CABIN_POSE_MODEL")
+        self.pose_sha256 = os.environ.get("DRIVE_SENTINEL_CABIN_POSE_SHA256", "").lower()
+        self.driver_side = os.environ.get("DRIVE_SENTINEL_CABIN_DRIVER_SIDE", "").lower()
 
     def _api(self):
         try:
@@ -43,10 +49,10 @@ class MediaPipeTasks:
         return self._face if kind == "face" else self._hand
 
     def close(self):
-        for task in (self._face, self._hand):
+        for task in (self._face, self._hand, self._pose):
             if task is not None:
                 task.close()
-        self._face = self._hand = None
+        self._face = self._hand = self._pose = None
 
     def image(self, jpeg):
         import cv2, mediapipe as mp
@@ -57,3 +63,21 @@ class MediaPipeTasks:
 
     def face(self, jpeg, timestamp_ms): return self._load("face").detect_for_video(self.image(jpeg), timestamp_ms)
     def hands(self, jpeg, timestamp_ms): return self._load("hand").detect_for_video(self.image(jpeg), timestamp_ms)
+
+    def cabin_poses(self, jpeg, timestamp_ms):
+        """Optional local model, integrity pinned by the examiner at provisioning."""
+        if not self.pose_path or self.driver_side not in {"left", "right"}:
+            raise LandmarkError("Cabin pose model and image-side calibration required.")
+        if self._pose is None:
+            path = Path(self.pose_path)
+            if not path.is_file() or not re.fullmatch(r"[0-9a-f]{64}", self.pose_sha256):
+                raise LandmarkError("Cabin pose model or checksum unavailable.")
+            if hashlib.sha256(path.read_bytes()).hexdigest() != self.pose_sha256:
+                raise LandmarkError("Cabin pose model checksum mismatch.")
+            _, python, vision = self._api()
+            self._pose = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
+                base_options=python.BaseOptions(model_asset_path=str(path)),
+                running_mode=vision.RunningMode.VIDEO, num_poses=2,
+                min_pose_detection_confidence=.65, min_pose_presence_confidence=.65,
+                min_tracking_confidence=.65))
+        return self._pose.detect_for_video(self.image(jpeg), timestamp_ms).pose_landmarks

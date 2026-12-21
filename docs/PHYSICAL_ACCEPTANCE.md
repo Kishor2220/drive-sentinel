@@ -49,3 +49,21 @@ Use the same full SHA and all originally planned conditions. Exit 0 means every 
 The detector is configured for up to four visible hands, not a guarantee that all hands are found. Track IDs are short-lived geometric associations, not biometric identities. A missing observation, ambiguous association, source change or session boundary resets confirmation. Extra visible hands and sustained zone observations remain advisory. No driver/instructor ownership or actual steering contact is inferred.
 
 Repeat trials with zero, one, two, three and four visible hands, normal driver steering, reaching from both seats, crossing wrists, occluded hands, rapid movement, lighting changes and camera reconnect. Independently label actual visible count, true ownership and zone entry. Record misses, incorrect counts, ID changes and false alerts. Measure frame rate on the actual Windows laptop. Pose-based ownership and physical accuracy are not established.
+
+### Optional two-person pose association
+
+The pose adapter is optional and disabled unless an examiner provisions a local MediaPipe Pose Landmarker task file, records its SHA-256, and explicitly calibrates the driver side of the **raw cabin camera image**. Do not assume left or right from steering-wheel position or a mirrored preview. Obtain the file from an official trusted source, review its license, and keep it outside Git. The examiner-provided checksum detects subsequent changes, not publisher authenticity. No pose artifact has been provisioned or measured in this development environment.
+
+In PowerShell before starting the server:
+
+```powershell
+$env:DRIVE_SENTINEL_CABIN_POSE_MODEL = 'C:\PrivateModels\pose_landmarker_lite.task'
+$env:DRIVE_SENTINEL_CABIN_POSE_SHA256 = (Get-FileHash -Algorithm SHA256 $env:DRIVE_SENTINEL_CABIN_POSE_MODEL).Hash.ToLower()
+# EXAMPLE ONLY: change to the actual calibrated side in the raw image.
+$env:DRIVE_SENTINEL_CABIN_DRIVER_SIDE = 'right'
+.\start.ps1
+```
+
+Require two separated visible shoulder pairs and all four shoulder/elbow/wrist chains, confidence and presence checks, unique near-wrist associations, and consecutive matching track observations. Incomplete or conflicting observations are uncertain; no model or inference failure must disable hand counting. D? and I? mean provisional seat associations, not identity. Possible instructor-seat zone entry is an advisory; normal driver-seat zone observations can suppress generic warnings for that hand only. A third person, hidden arm, crossed wrists or changed camera angle can invalidate these assumptions. Recalibrate after changing the mount. Do not use the estimates for automated driving-test decisions.
+
+Physical trials must measure the rate of correct, incorrect and uncertain seat associations, missed instructor reaches, false alerts during ordinary steering, and the change in frame rate from running both models. The synthetic geometry tests do not run the optional pose model.

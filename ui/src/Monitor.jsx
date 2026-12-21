@@ -197,7 +197,9 @@ export function Monitor({ s, run, accept, busy, go, notify }) {
                   {cabin?.zone || "No observed zone"} ·{" "}
                   {cabin?.detected_hands ?? "—"} visible hands (max 4) ·{" "}
                   {cabin?.extra_hands ? "Extra hands; review · " : ""}
-                  Ownership unconfirmed
+                  {cabin?.instructor_zone ? "Possible instructor-seat reach · " : ""}
+                  {cabin?.seat_counts ? `Seat estimates: D ${cabin.seat_counts.driver}, I ${cabin.seat_counts.instructor}, ? ${cabin.seat_counts.uncertain} · ` : ""}
+                  Pose: {titleCase(cabin?.pose_status || "not_configured")} · Ownership unconfirmed
                 </>
               )}
             </div>
