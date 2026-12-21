@@ -209,7 +209,8 @@ class Store:
             if active and active["status"] == "running":
                 self.append(active["id"], "cabin_zone_state_changed", self.elapsed(active), {
                     "state": status.get("state"), "zone": status.get("zone"),
-                    "detected_hands": status.get("detected_hands", 0),
+                    "detected_hands": status.get("detected_hands"),
+                    "extra_hands": status.get("extra_hands"),
                     "consecutive": status.get("consecutive", 0), "ownership": "uncertain", "advisory": True,
                 })
 

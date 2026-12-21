@@ -39,7 +39,7 @@ class MediaPipeTasks:
         if kind == "hand" and self._hand is None:
             self._hand = vision.HandLandmarker.create_from_options(vision.HandLandmarkerOptions(
                 base_options=python.BaseOptions(model_asset_path=str(path)), running_mode=vision.RunningMode.VIDEO,
-                num_hands=2, min_hand_detection_confidence=.5))
+                num_hands=4, min_hand_detection_confidence=.5))
         return self._face if kind == "face" else self._hand
 
     def close(self):

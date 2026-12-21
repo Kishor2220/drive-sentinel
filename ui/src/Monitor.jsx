@@ -194,7 +194,10 @@ export function Monitor({ s, run, accept, busy, go, notify }) {
                 <>
                   <Hand size={14} />
                   {titleCase(cabin?.state)} ·{" "}
-                  {cabin?.zone || "No observed zone"} · Ownership unconfirmed
+                  {cabin?.zone || "No observed zone"} ·{" "}
+                  {cabin?.detected_hands ?? "—"} visible hands (max 4) ·{" "}
+                  {cabin?.extra_hands ? "Extra hands; review · " : ""}
+                  Ownership unconfirmed
                 </>
               )}
             </div>

@@ -179,16 +179,19 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 if frame.camera == "cabin":
                     try:
                         result = app.state.landmarks.hands(frame.jpeg, frame.received_ns // 1_000_000)
-                        app.state.intervention_status = app.state.intervention.observe(result.hand_landmarks)
+                        app.state.intervention_status = app.state.intervention.observe(result.hand_landmarks, frame.received_ns // 1_000_000)
                         app.state.hand_overlay = {"frame_seq":frame.seq, "receipt_at":frame.received_at,
-                                                  "points":[[p.x, p.y] for hand in result.hand_landmarks[:2] for p in hand]} if app.state.intervention_status["state"] != "uncertain" else None
-                        audit_key = (app.state.intervention_status.get("state"), app.state.intervention_status.get("zone"))
+                                                  "points":[[p.x, p.y] for hand in result.hand_landmarks for p in hand],
+                                                  "tracks":app.state.intervention_status.get("tracks", [])} if app.state.intervention_status["state"] != "uncertain" else None
+                        audit_key = (app.state.intervention_status.get("state"), app.state.intervention_status.get("zone"),
+                                     app.state.intervention_status.get("detected_hands"), app.state.intervention_status.get("extra_hands"))
                         if audit_key != app.state.intervention_audit_key:
                             app.state.store.record_intervention(app.state.intervention_status)
                             app.state.intervention_audit_key = audit_key
                             changed()
                     except LandmarkError as exc:
-                        app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                        app.state.intervention.reset()
+
                         app.state.intervention_audit_key = None
                         app.state.intervention_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
             def guarded_frame(frame):
@@ -203,7 +206,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                             app.state.presentation_status = app.state.presentation.unavailable("Driver inference unavailable.")
                             app.state.identity_monitor.reset("uncertain", detail="Driver inference unavailable.")
                         else:
-                            app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                            app.state.intervention.reset()
+
                             app.state.intervention_status = {"state":"unavailable", "advisory":True}
             cameras.start(guarded_frame)
 
@@ -290,7 +294,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 if app.state.liveness.state == "completed":
                     app.state.liveness_status = app.state.liveness.invalidate("Driver camera disconnected.")
             if app.state.cameras.get_latest("cabin") is None:
-                app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                app.state.intervention.reset()
+
                 status = "not_configured" if state["cameras"]["cabin"]["status"] == "disabled" else "unavailable"
                 app.state.intervention_status = {"state":status, "advisory":True}
                 app.state.intervention_audit_key = None
@@ -389,6 +394,10 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 with app.state.camera_security_lock:
                     app.state.observation_boundary_ns = time.monotonic_ns()
                     app.state.frame_guard.last.clear()
+                    app.state.intervention.reset()
+                    app.state.intervention_status = {"state":"unavailable", "advisory":True}
+                    app.state.intervention_audit_key = None
+                    app.state.hand_overlay = None
                     app.state.driver_tracker.reset()
                     app.state.identity_monitor.reset("waiting_for_driver_frame")
                     app.state.liveness_status = app.state.liveness.invalidate("Camera sources changed.")
@@ -513,7 +522,10 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     app.state.identity_monitor.reset("waiting_for_driver_frame")
                     app.state.driver_tracker.reset()
                     app.state.intervention_audit_key = None
-                    app.state.intervention.counts = dict.fromkeys(app.state.intervention.zones, 0)
+                    app.state.intervention.reset()
+                    app.state.intervention_status = {"state":"unavailable", "advisory":True}
+                    app.state.hand_overlay = None
+
                     app.state.liveness_status = app.state.liveness.reset()
                     app.state.liveness_terminal_audit = None
                     app.state.presentation.reset()

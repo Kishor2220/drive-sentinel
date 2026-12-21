@@ -81,6 +81,12 @@ export function Feed({ id, data, face, hand, zones, onSettings }) {
                 hand.points?.map(([x, y], i) => (
                   <circle key={i} cx={x} cy={y} r=".005" fill="#5eead4" />
                 ))}
+              {!driver && current && hand.tracks?.map((track) => (
+                <text key={track.id} x={track.wrist[0]} y={track.wrist[1]}
+                  fontSize=".025" fill="#fff" stroke="#111" strokeWidth=".001">
+                  H{track.id}
+                </text>
+              ))}
             </svg>
           </svg>
         ) : (
