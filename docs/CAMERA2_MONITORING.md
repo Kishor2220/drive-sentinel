@@ -66,3 +66,54 @@ against independent observations. Keep unknowns in the denominator. Repeat on
 the target laptop and measure both camera frame rates. Use the
 [model comparison](CABIN_MODEL_BENCHMARK.md) for per-seat counts separately.
 The checklist stays open until actual trial records exist.
+
+## Measure reach alerts from a completed session
+
+Use a parked mock setup with consenting participants. Before testing, name
+the zones and decide the trial windows independently of the detector output.
+Include normal steering, a normal gear change, hands resting, a brief reach,
+a sustained reach, crossed wrists and recovery under each lighting condition.
+Leave a neutral interval between trials. Use the session elapsed clock, which
+stops during pause. Avoid trial windows across pauses.
+
+1. End the session and download the JSON report. Keep it private.
+2. Prepare an independent CSV in the same private directory. Replace the sample
+   ID in each row with the report's session.id. Enter anonymous trial codes
+   and condition names. Write the exact configured zone for each instructor
+   reach and leave the zone blank for normal activity. Use one target per row.
+3. Run the scorer locally from the repository root. Save the output privately.
+
+Example labels for a fictional session follow.
+
+```csv
+session_id,trial,condition,start_ms,end_ms,truth,zone
+example,N1,day,1000,4000,normal,
+example,R1,day,5000,7200,reach,steering
+example,R2,dim,9000,11200,reach,gear
+```
+
+```powershell
+python -m tools.score_cabin "D:\ExaminerArchive\report.json" "D:\ExaminerArchive\labels.csv"
+```
+
+The scorer reads a trusted completed export. It checks the report's recorded
+integrity fields and timeline structure. It cannot authenticate an edited JSON
+file. Use the [independent checkpoint procedure](../CHECKPOINT_VERIFICATION.md)
+for verification of the underlying ledger.
+
+| Metric | Interpretation |
+| --- | --- |
+| correct_zone_recall | Fraction of labelled reaches with a new instructor alert for the expected zone. Unknowns, outages and misses remain in the denominator. |
+| normal_windows_with_new_alert | Fraction of labelled normal windows with any new instructor alert. Check the silent window count alongside this rate. |
+| median_matched_delay_ms | Median time from the labelled reach start to the first correct logged alert, only for matched reaches. This includes processing and excludes screen rendering. |
+| reach_windows_with_wrong_zone | Windows with an unexpected zone, even if the expected zone also triggered. |
+| zone_onsets_outside_windows | New zone alerts outside annotations. Review these separately. |
+
+Windows include their start and exclude their end. One held alert cannot earn
+credit again when only the hand count changes or another trial begins.
+An unassigned hand is a review observation. It never counts as an instructor
+alert. The ledger logs transitions, so a quiet window can reflect a steady
+state or a gap. Silence cannot prove the camera worked. A null rate means the
+denominator was zero. Treat the intervals as descriptive for repeated trials
+on the same people. This output never changes a candidate decision or marks a
+physical checklist row as passed.
