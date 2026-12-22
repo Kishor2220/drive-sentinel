@@ -111,6 +111,13 @@ for verification of the underlying ledger.
 
 Windows include their start and exclude their end. One held alert cannot earn
 credit again when only the hand count changes or another trial begins.
+The original windows_with_review and windows_with_uncertainty_or_outage metrics
+count events inside windows. The windows_overlapping_review and
+windows_overlapping_uncertainty_or_outage metrics also include states that
+began earlier and continued into the window. Per-trial review and uncertain
+flag overlaps, while review_event and uncertain_event flag in-window events. Recovery exactly at the start excludes the prior state.
+Pause and resume clear prior flags without adding a camera event. These flags
+describe the last recorded state and cannot establish continuous coverage.
 An unassigned hand is a review observation. It never counts as an instructor
 alert. The ledger logs transitions, so a quiet window can reflect a steady
 state or a gap. Silence cannot prove the camera worked. A null rate means the

@@ -32,6 +32,9 @@ def observations(report):
         last = stamp
         if event["kind"] in {"session_paused", "session_running"}:
             active.clear()
+            # A session boundary ends any prior review/outage without
+            # fabricating a cabin transition or another alert.
+            yield stamp, set(), None, False
         if event["kind"] != "cabin_zone_state_changed":
             continue
         p = event["payload"]
@@ -81,10 +84,19 @@ def summarize(items):
         "normal_windows_with_new_alert": rate(sum(bool(r["alerts"]) for r in normal), len(normal)),
         "reach_windows_with_wrong_zone": sum(bool(r["other_zones"]) for r in reaches),
         "median_matched_delay_ms": median(delays) if delays else None,
-        "windows_with_review": sum(r["review"] for r in items),
-        "windows_with_uncertainty_or_outage": sum(r["uncertain"] for r in items),
+        # Preserve the original transition-only metrics for older reports.
+        "windows_with_review": sum(r["review_event"] for r in items),
+        "windows_with_uncertainty_or_outage": sum(r["uncertain_event"] for r in items),
+        "windows_overlapping_review": sum(r["review"] for r in items),
+        "windows_overlapping_uncertainty_or_outage": sum(r["uncertain"] for r in items),
         "windows_without_cabin_transition": sum(not r["transitions"] for r in items),
     }
+
+
+def flags(observation):
+    _, _, state, unassigned = observation
+    return (unassigned or state == "review_required",
+            state in {"uncertain", "unavailable", "image_quality_unavailable"})
 
 
 def score(report, rows):
@@ -97,21 +109,31 @@ def score(report, rows):
             outside += len(timeline[i][1])
             i += 1
         alerts = set()
-        review = uncertain = False
+        prior_review = prior_uncertain = False
+        review_event = uncertain_event = False
+        # An existing review/outage overlaps the window until superseded.
+        # Never carry forward alert onsets or count an old event twice.
+        if i and (i == len(timeline) or timeline[i][0] > start):
+            prior_review, prior_uncertain = flags(timeline[i-1])
         delay = None
-        first = i
+        transitions = 0
         while i < len(timeline) and timeline[i][0] < end:
-            stamp, new, state, unassigned = timeline[i]
+            stamp, new, state, _ = timeline[i]
+            if state is not None:
+                transitions += 1
             alerts.update(new)
             if zone in new and delay is None:
                 delay = stamp - start
-            review |= unassigned or state == "review_required"
-            uncertain |= state in {"uncertain", "unavailable", "image_quality_unavailable"}
+            needs_review, obscured = flags(timeline[i])
+            review_event |= needs_review
+            uncertain_event |= obscured
             i += 1
         results.append(dict(trial=trial, condition=condition, truth="reach" if zone else "normal",
                             expected_zone=zone, alerts=sorted(alerts), delay_ms=delay,
-                            other_zones=sorted(alerts - {zone}), review=review,
-                            uncertain=uncertain, transitions=i-first))
+                            other_zones=sorted(alerts - {zone}), transitions=transitions,
+                            review_event=review_event, uncertain_event=uncertain_event,
+                            review=prior_review or review_event,
+                            uncertain=prior_uncertain or uncertain_event))
     outside += sum(len(t[1]) for t in timeline[i:])
     conditions = sorted({r["condition"] for r in results})
     return {

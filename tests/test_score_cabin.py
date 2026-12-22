@@ -85,6 +85,32 @@ class CabinScoreTests(unittest.TestCase):
         self.assertEqual(r["overall"]["normal_windows_without_cabin_transition"],1)
         self.assertEqual(r["trials"][2]["delay_ms"],20)
 
+    def test_outage_spans_silent_window_and_partial_recovery(self):
+        self.event(50, state="image_quality_unavailable")
+        self.event(300)
+        self.event(400, state="uncertain")
+        self.event(500)
+        result = score(self.finish(), [self.label(100,200,"wheel"), self.label(200,350),
+                                       self.label(350,400), self.label(500,600)])
+        self.assertEqual([r["uncertain"] for r in result["trials"]], [True, True, False, False])
+        self.assertEqual(result["overall"]["windows_overlapping_uncertainty_or_outage"], 2)
+        self.assertEqual(result["overall"]["windows_with_uncertainty_or_outage"], 0)
+        self.assertEqual(result["overall"]["missed_reaches"], 1)
+        self.assertEqual(result["trials"][0]["transitions"], 0)
+
+    def test_review_carries_into_window_but_stops_at_pause(self):
+        self.event(20, state="review_required")
+        self.ms = 180
+        self.store.transition("pause")
+        self.ms = 240
+        self.store.transition("resume")
+        result = score(self.finish(), [self.label(100,180), self.label(180,300)])
+        self.assertEqual([r["review"] for r in result["trials"]], [True, False])
+        self.assertEqual(result["overall"]["windows_overlapping_review"], 1)
+        self.assertEqual(result["overall"]["windows_with_review"], 0)
+        self.assertEqual(result["overall"]["windows_without_cabin_transition"], 2)
+        self.assertEqual(result["overall"]["normal_windows_with_new_alert"]["count"], 0)
+
     def test_bad_labels_and_invalid_report_rejected(self):
         report = self.finish()
         first = self.label(0,100,"gear")
