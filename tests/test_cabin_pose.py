@@ -56,14 +56,16 @@ class CabinPoseTests(unittest.TestCase):
         self.assertFalse(lost["instructor_zone"])
         self.assertEqual(lost["tracks"][0]["seat_association"],"uncertain")
 
-    def test_driver_association_does_not_prove_clear_if_extra_hands(self):
+    def test_conflicting_roles_preserve_review_without_seat_claim(self):
         monitor=ZoneMonitor(confirmations=2)
         monitor.observe([hand(.5)],100,["driver"])
         result=monitor.observe([hand(.5)],130,["driver"])
         self.assertEqual(result["state"],"clear")
         extra=monitor.observe([hand(.5),hand(.15),hand(.9)],160,["driver"]*3)
         self.assertTrue(extra["extra_hands"])
-        self.assertEqual(extra["state"],"suspected_intrusion")
+        self.assertEqual(extra["state"],"review_required")
+        self.assertEqual(extra["seat_counts"]["uncertain"], 3)
+        self.assertFalse(extra["instructor_zone"])
 
 
 if __name__ == "__main__":

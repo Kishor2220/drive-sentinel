@@ -14,8 +14,22 @@ export function category(kind = "") {
     return "Camera evidence";
   return "Session";
 }
+export function cabinSummary(p) {
+  const reaches = p?.instructor_zones || [];
+  const unknown = p?.review_zones || [];
+  const labels = [];
+  if (reaches.length) labels.push("Possible instructor reach · " + reaches.join(", "));
+  if (unknown.length) labels.push("Seat unknown, review · " + unknown.join(", "));
+  if (labels.length) return labels.join(" / ");
+  if (p?.reason === "no_visible_hands") return "No hands visible · Uncertain";
+  if (p?.reason === "driver_zone_only") return "Driver seat estimate · " + p.zone;
+  if (p?.reason === "no_zone_entry") return "No visible hand in a control zone";
+  return titleCase(p?.state) + (p?.zone ? " · " + p.zone : "");
+}
+
 export function describe(event) {
   const p = event.payload || {};
+  if (event.kind === "cabin_zone_state_changed" && p.state) return cabinSummary(p);
   return p.state
     ? titleCase(p.state) + (p.zone ? " · " + p.zone : "")
     : titleCase(event.kind) + (p.pedal ? " · " + p.pedal : "");

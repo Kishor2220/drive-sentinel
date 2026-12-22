@@ -170,6 +170,7 @@ function quality(e) {
     [
       "uncertain",
       "suspected_intrusion",
+      "review_required",
       "suspected_spoof",
       "mismatch",
     ].includes(e.payload?.state)

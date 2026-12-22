@@ -67,3 +67,22 @@ test("independent identity and PAD indicators expire during transport silence", 
     "stale",
   );
 });
+
+test("four hands alone do not imply an intervention in live or saved captions", async () => {
+  const { cabinSummary } = await import("./workspace.js");
+  const p = { state: "clear", reason: "driver_zone_only", zone: "wheel",
+    detected_hands: 4, extra_hands: true };
+  assert.equal(cabinSummary(p), "Driver seat estimate · wheel");
+  assert.equal(describe({ kind: "cabin_zone_state_changed", payload: p }), cabinSummary(p));
+  assert.equal(cabinSummary({ state: "uncertain", reason: "no_visible_hands" }),
+    "No hands visible · Uncertain");
+});
+
+test("review zones remain distinct from suspected reaches and legacy events still render", () => {
+  const caption = (payload) => describe({ kind: "cabin_zone_state_changed", payload });
+  assert.equal(caption({state:"review_required",review_zones:["wheel"]}),
+    "Seat unknown, review · wheel");
+  assert.equal(caption({ state:"suspected_intrusion", instructor_zones:["gear","wheel"],
+    review_zones:["brake"] }), "Possible instructor reach · gear, wheel / Seat unknown, review · brake");
+  assert.equal(caption({ state:"suspected_intrusion",zone:"wheel" }), "Suspected intrusion · wheel");
+});

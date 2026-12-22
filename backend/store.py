@@ -212,6 +212,9 @@ class Store:
                     "detected_hands": status.get("detected_hands"),
                     "extra_hands": status.get("extra_hands"),
                     "instructor_zone": status.get("instructor_zone"),
+                    "reason": status.get("reason"),
+                    "instructor_zones": status.get("instructor_zones", []),
+                    "review_zones": status.get("review_zones", []),
                     "pose_status": status.get("pose_status"),
                     "consecutive": status.get("consecutive", 0), "ownership": "uncertain", "advisory": True,
                 })

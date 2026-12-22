@@ -46,7 +46,7 @@ Use the same full SHA and all originally planned conditions. Exit 0 means every 
 
 ## Camera 2 expanded hand tracking (development)
 
-The detector is configured for up to four visible hands, not a guarantee that all hands are found. Track IDs are short-lived geometric associations, not biometric identities. A missing observation, ambiguous association, source change or session boundary resets confirmation. Extra visible hands and sustained zone observations remain advisory. No driver/instructor ownership or actual steering contact is inferred.
+The detector is configured for up to four visible hands, not a guarantee that all hands are found. Track IDs are short-lived geometric associations, not biometric identities. A missing observation, ambiguous association, source change or session boundary resets confirmation. Three or four visible hands alone do not trigger a warning. See the [Camera 2 decision table and regression loop](CAMERA2_MONITORING.md). No driver/instructor ownership or actual steering contact is inferred.
 
 Repeat trials with zero, one, two, three and four visible hands, normal driver steering, reaching from both seats, crossing wrists, occluded hands, rapid movement, lighting changes and camera reconnect. Independently label actual visible count, true ownership and zone entry. Record misses, incorrect counts, ID changes and false alerts. Measure frame rate on the actual Windows laptop. Pose-based ownership and physical accuracy are not established.
 

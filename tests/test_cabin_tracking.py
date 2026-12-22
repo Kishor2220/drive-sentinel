@@ -10,13 +10,13 @@ def hand(x, y=.5):
 
 
 class CabinTrackingTests(unittest.TestCase):
-    def test_four_visible_hands_and_extra_alert(self):
+    def test_four_visible_hands_without_zone_entry_are_ordinary(self):
         monitor = ZoneMonitor()
         result = monitor.observe([hand(.1), hand(.3), hand(.7), hand(.9)], 100)
         self.assertEqual(result["detected_hands"], 4)
         self.assertEqual(len({t["id"] for t in result["tracks"]}), 4)
         self.assertTrue(result["extra_hands"])
-        self.assertEqual(result["state"], "suspected_intrusion")
+        self.assertEqual(result["state"], "clear")
         self.assertEqual(result["ownership"], "uncertain")
 
     def test_reordered_detections_preserve_distinct_tracklets(self):
@@ -31,7 +31,7 @@ class CabinTrackingTests(unittest.TestCase):
         second = monitor.observe([hand(.64)], 130)
         self.assertNotEqual(first["tracks"][0]["id"], second["tracks"][0]["id"])
         self.assertEqual(second["consecutive"], 1)
-        self.assertEqual(second["state"], "clear")
+        self.assertEqual(second["state"], "observing")
 
     def test_crossing_is_uncertain(self):
         monitor = ZoneMonitor(confirmations=2)
@@ -39,7 +39,8 @@ class CabinTrackingTests(unittest.TestCase):
         result = monitor.observe([hand(.49), hand(.51)], 130)
         self.assertEqual(result["state"], "uncertain")
         self.assertTrue(result["tracking_ambiguous"])
-        self.assertEqual(result["consecutive"], 1)
+        self.assertEqual(result["consecutive"], 0)
+        self.assertEqual(monitor.observe([hand(.49)], 160)["consecutive"], 1)
 
     def test_missing_gap_and_reset_clear_confirmation(self):
         monitor = ZoneMonitor(confirmations=2)

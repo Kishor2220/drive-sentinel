@@ -261,16 +261,17 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                         audit_key = (app.state.intervention_status.get("state"), app.state.intervention_status.get("zone"),
                                      app.state.intervention_status.get("detected_hands"), app.state.intervention_status.get("extra_hands"),
                                      app.state.intervention_status.get("instructor_zone"),
+                                     app.state.intervention_status.get("reason"),
+                                     tuple(app.state.intervention_status.get("instructor_zones", [])),
+                                     tuple(app.state.intervention_status.get("review_zones", [])),
                                      app.state.intervention_status.get("pose_status"))
                         if audit_key != app.state.intervention_audit_key:
                             app.state.store.record_intervention(app.state.intervention_status)
                             app.state.intervention_audit_key = audit_key
                             changed()
                     except LandmarkError as exc:
-                        app.state.intervention.reset()
+                        reject_observation("cabin", str(exc), state="unavailable")
 
-                        app.state.intervention_audit_key = None
-                        app.state.intervention_status = {"state":"unavailable", "detail":str(exc), "advisory":True}
             def guarded_frame(frame):
                 with app.state.camera_security_lock:
                     try:
@@ -386,7 +387,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     not matching_key(folder/"checkpoint-key.pem", app.state.store)):
                 state["verification"] = app.state.verification.reset("Audit storage or signing key unavailable.")
             state["monitoring_zones"] = {"driver":app.state.driver_tracker.roi, "cabin":app.state.intervention.zones}
-            state["hand_overlay"] = app.state.hand_overlay if app.state.intervention_status["state"] in {"clear","suspected_intrusion"} else None
+            state["hand_overlay"] = app.state.hand_overlay if app.state.intervention_status["state"] in {"clear", "observing", "review_required", "suspected_intrusion"} else None
             state["intervention"] = app.state.intervention_status
             state["cameras"]["cabin"]["intervention_status"] = app.state.intervention_status["state"]
             return state
