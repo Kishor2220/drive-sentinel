@@ -23,9 +23,9 @@ The active work at this snapshot is [PR #1](https://github.com/Kishor2220/drive-
 | [CI for that revision](https://github.com/Kishor2220/drive-sentinel/actions/runs/51217022563) | Frontend tests and build, PostgreSQL and Python 3.13 passed. Windows Python 3.11 passed the main suite but failed a repeated lighting test. The two PostgreSQL tests skipped in Windows jobs ran in the dedicated job. |
 | Physical evidence | No completed two-device rehearsal, physical detection accuracy or live Hall-sensor validation is documented here. Leave these pending until observed. |
 
-**First open issue at this revision** — [Windows 3.11 failure](https://github.com/Kishor2220/drive-sentinel/actions/runs/51217022563/job/158197429953). In [the dark-driver test](../tests/test_lighting.py), the fixture manually sets a verified state without `verified_at`. If the background task in [app.py](../backend/app.py) calls [verification.tick()](../backend/verification.py) before the dark frame arrives, it raises `KeyError`. SQLite cleanup then encountered a locked file on Windows. The same seed can pass depending on timing. Waiting 180 ms before delivering driver frame 4 reproduced the exception locally.
+**Historical test failure on `ab6f744`** — [Windows 3.11 failure](https://github.com/Kishor2220/drive-sentinel/actions/runs/51217022563/job/158197429953). In [the dark-driver test](../tests/test_lighting.py), the fixture manually sets a verified state without `verified_at`. If the background task in [app.py](../backend/app.py) calls [verification.tick()](../backend/verification.py) before the dark frame arrives, it raises `KeyError`. SQLite cleanup then encountered a locked file on Windows. The same seed can pass depending on timing. Waiting 180 ms before delivering driver frame 4 reproduced the exception locally.
 
-Check whether a newer commit resolved it. Otherwise reproduce the timing deterministically, use a complete fixture with the correct clock and verify that darkness still revokes confirmation, preserves the original image and allows clean shutdown. Keep all assertions. A later green run alone cannot establish that this race was fixed.
+**Follow-up on this branch** — The lighting fixture now supplies the verification clock timestamp. A regression test forces the tick and checks that the shared worker still records a cabin disconnect. The focused suite passed locally in four orders, including the failing seed. Five forced-delay repeats passed. Confirm the repair in [the current PR checks](https://github.com/Kishor2220/drive-sentinel/pull/1/checks). If green, the next priority is a consented two-camera rehearsal on the target laptop.
 
 ## Classroom setup
 
@@ -109,7 +109,7 @@ Start with [lighting](../tests/test_lighting.py), [demo and overlap cases](../te
 
 ## Finish line
 
-- [ ] Resolve the intermittent low-light failure and confirm all required checks on the intended revision.
+- [ ] Confirm the lighting regression and all required checks pass on the intended revision.
 - [ ] Complete the rehearsal on the actual laptop and phone. Check normal driving gestures, short and sustained reaches, occlusion, low light, lost connection and recovery. Record misses, false alerts, ambiguous results and latency by condition.
 - [ ] Verify pause and resume boundaries, replay, both simulated pedals, report completeness and integrity after reopening the session.
 - [ ] Complete the [stationary acceptance checklist](PHYSICAL_ACCEPTANCE.md) and [evaluation record](../AI_EVALUATION_GUIDE.md) privately. Record device setup and commit. Keep the physical Hall-sensor work explicitly pending until tested.

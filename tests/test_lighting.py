@@ -87,6 +87,33 @@ class LightingIntegrationTests(unittest.TestCase):
         self.hub.callback(frame)
         return frame
 
+    def seed_verified_driver(self, app):
+        verification = app.state.verification
+        with app.state.camera_security_lock:
+            verification.status = {**verification.status, "state":"verified", "fully_verified":True,
+                                   "verified_at":verification.clock(), "expires_in_s":int(verification.ttl_s)}
+
+    def test_driver_verification_tick_allows_cabin_disconnect_audit(self):
+        app = create_app(self.temp.name, serve_ui=False, camera_hub=self.hub, identity_engine=self.engine)
+        with TestClient(app) as client:
+            app.state.landmarks.pose_path = None
+            app.state.landmarks.hands = Mock(return_value=SimpleNamespace(hand_landmarks=[]))
+            self.assertEqual(client.post("/api/session/start").status_code, 200)
+            self.feed("cabin", 1, solid(120))
+            with app.state.camera_security_lock:
+                self.seed_verified_driver(app)
+                # Exercise the shared worker's tick before another frame can reset verification.
+                self.assertTrue(app.state.verification.tick()["fully_verified"])
+                del self.hub.latest["cabin"]
+            deadline = time.monotonic() + 3
+            while app.state.cabin_seen and time.monotonic() < deadline:
+                time.sleep(.025)
+            self.assertFalse(app.state.flush_task.done())
+            events = client.get("/api/state").json()["events"]
+            self.assertEqual(sum(e["kind"] == "cabin_zone_state_changed" and
+                                 e["payload"].get("reason") == "camera_disconnected"
+                                 for e in events), 1)
+
     def test_dark_driver_revokes_prior_positive_and_preserves_raw(self):
         app = create_app(self.temp.name, serve_ui=False, camera_hub=self.hub, identity_engine=self.engine)
         with TestClient(app) as client:
@@ -98,7 +125,7 @@ class LightingIntegrationTests(unittest.TestCase):
                 self.feed("driver", seq, solid(value))
             self.assertTrue(app.state.identity_monitor.status["confirmed"])
             app.state.liveness.state = "completed"
-            app.state.verification.status = {"state":"verified", "fully_verified":True}
+            self.seed_verified_driver(app)
             raw = solid(0)
             self.feed("driver", 4, raw)
             state = client.get("/api/state").json()
