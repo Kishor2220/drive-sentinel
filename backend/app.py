@@ -163,13 +163,16 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     return
                 exposure = app.state.frame_guard.accept(frame, time.monotonic_ns())
                 evidence.record(frame)  # The original JPEG is always retained, even in poor light.
+                # An accepted frame establishes a stream even when it is too
+                # dark for inference. A disconnect must still close its replay.
+                if frame.camera == "cabin":
+                    app.state.cabin_seen = True
                 quality = lighting.assess(exposure)
                 if not quality["usable"]:
                     update_lighting(frame.camera, quality, frame)
                     reject_observation(frame.camera, quality["detail"])
                     return
                 if frame.camera == "cabin":
-                    app.state.cabin_seen = True
                     update_lighting("cabin", quality, frame)
                 if frame.camera == "driver":
                     with app.state.camera_security_lock:

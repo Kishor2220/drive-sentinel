@@ -1,6 +1,6 @@
 # Drive Sentinel contributor guide
 
-Read [the project handoff](docs/PROJECT_HANDOFF.md) first. It records the agreed goal, two-camera setup, known failure, code map and acceptance criteria. It is written for someone with no previous chat history.
+Read [the project handoff](docs/PROJECT_HANDOFF.md) first. It records the agreed goal, two-camera setup, current verification status, code map and acceptance criteria. It is written for someone with no previous chat history.
 
 ## Before working
 

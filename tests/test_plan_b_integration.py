@@ -1,4 +1,6 @@
 """Exercise the live callback, session and audit path with synthetic model output."""
+from contextlib import ExitStack
+from hashlib import sha256
 import tempfile
 import time
 import unittest
@@ -11,6 +13,7 @@ from tests.examiner_client import TestClient
 from tests.test_cabin_pose import pose, hand
 from tests.test_camera_integration import FixtureHub, make_frame
 from tests.test_lighting import solid
+from tools import checkpoints
 
 
 class CabinSessionTests(unittest.TestCase):
@@ -19,7 +22,8 @@ class CabinSessionTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.hub = FixtureHub()
         app = create_app(tmp.name, serve_ui=False, camera_hub=self.hub)
-        self.client = self.enterContext(TestClient(app))
+        self.server = self.enterContext(ExitStack())
+        self.client = self.server.enter_context(TestClient(app))
         self.model = app.state.landmarks
         self.model.pose_path = "fixture"
         self.model.driver_side = "left"
@@ -186,3 +190,76 @@ class CabinSessionTests(unittest.TestCase):
         self.feed(dark=True)
         self.assertFalse(checks()["Lighting"])
         self.assertFalse(checks()["Seat association"])
+
+    def test_dark_first_frame_cannot_leak_across_cabin_reconnect(self):
+        state = self.feed(dark=True)
+        self.assertEqual(state["intervention"]["state"], "image_quality_unavailable")
+        self.model.hands.assert_not_called()
+        del self.hub.latest["cabin"]
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            events = self.client.get("/api/state").json()["events"]
+            if any(e["payload"].get("reason") == "camera_disconnected" for e in events):
+                break
+            time.sleep(.025)
+        for _ in range(3):
+            self.feed()
+        _, report = self.finish()
+        incident, = [e for e in report["events"] if e.get("replay")]
+        self.assertEqual([f["frame_seq"] for f in incident["replay"]], [2, 3, 4])
+        self.assertEqual(sum(e["payload"].get("reason") == "camera_disconnected"
+                             for e in report["events"]), 1)
+
+    def test_classroom_evidence_survives_restart(self):
+        """Use synthetic JPEGs and model output. Reopen the actual SQLite ledger."""
+        app = self.client.app
+        root = app.state.runtime_folder
+        app.state.identity_engine.inspect_jpeg = Mock(return_value={"faces":[], "width":160, "height":120})
+        app.state.evidence.cal = {}
+        for _ in range(3):
+            self.feed(False)
+        self.assertEqual(self.client.post("/api/session/pause").status_code, 200)
+        self.assertEqual(self.client.post("/api/session/resume").status_code, 200)
+        for _ in range(3):
+            self.feed()
+        trigger = self.hub.latest["cabin"].jpeg
+        for i, pedal in enumerate(("brake", "clutch"), 1):
+            frame = make_frame("driver", i, jpeg=solid(110 + i*10))
+            self.hub.latest["driver"] = frame
+            self.hub.callback(frame)
+            self.feed(False)
+            for down in (True, False):
+                response = self.client.post("/api/pedal", json={"pedal":pedal, "pressed":down})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["pedals"][pedal], down)
+                if down:
+                    time.sleep(.12)
+        sid, before = self.finish()
+        self.server.close()
+        manifest = root / "fixture-checkpoint.json"
+        fingerprint = checkpoints.export(root, manifest)
+        with TestClient(create_app(root, serve_ui=False, camera_hub=FixtureHub())) as reopened:
+            path = "/api/report/" + sid
+            report = reopened.get(path + "/download.json").json()
+            self.assertEqual(report, before)
+            self.assertTrue(report["integrity"]["evidence_valid"])
+            incident, = [e for e in report["events"] if e.get("replay")]
+            self.assertEqual(incident["payload"]["instructor_zones"], ["gear"])
+            self.assertTrue(all(f["frame_seq"] > 3 for f in incident["replay"]))
+            image, = [f for f in incident["replay"] if f["offset_ms"] == 0]
+            self.assertEqual(reopened.get(image["url"]).content, trigger)
+            pedals = [e for e in report["events"] if e["kind"] in ("pedal_pressed", "pedal_released")]
+            self.assertEqual(len(pedals), 4)
+            for event in pedals:
+                self.assertEqual(event["payload"]["source"], "simulated")
+                self.assertEqual({link["camera"] for link in event["evidence"]}, {"driver", "cabin"})
+                for link in event["evidence"]:
+                    self.assertEqual(link["status"], "approximate")
+                    photo = reopened.get(link["url"])
+                    self.assertEqual(photo.status_code, 200)
+                    self.assertEqual(sha256(photo.content).hexdigest(), link["sha256"])
+            pdf = reopened.get(path + "/download.pdf")
+            self.assertEqual(pdf.status_code, 200)
+            for field in (sid.encode(), b"Simulated pedal presses 2", b"zone=gear", b"session_ended"):
+                self.assertIn(field, pdf.content)
+        self.assertEqual(checkpoints.verify(root, manifest, fingerprint), 1)
