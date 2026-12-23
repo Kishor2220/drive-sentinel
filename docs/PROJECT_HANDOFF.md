@@ -21,11 +21,12 @@ The active work at this snapshot is [PR #1](https://github.com/Kishor2220/drive-
 | [Demo changes](https://github.com/Kishor2220/drive-sentinel/commit/8d649729b6980e56c0a86a49094ea3403d3a9c8e) | Incident images, sampled replay, zone editing, readiness, short-reach review, paginated PDF and offline pedal trace checks were added. |
 | [Overlapping-hand repair](https://github.com/Kishor2220/drive-sentinel/commit/ab6f7444e2f5c202295c0148642ce9c79c7896ba) | A brief second hand in the same zone keeps its own trigger. Reviewing a short gear reach no longer counts a continuous steering reach twice. |
 | [Lighting repair](https://github.com/Kishor2220/drive-sentinel/commit/8b37b923b25420b64609bca934d5df1521d4bf7e) · [all four CI jobs passed](https://github.com/Kishor2220/drive-sentinel/actions/runs/51219846900) | The Windows 3.11 and 3.13 jobs each passed the repeated lighting checks. Both PostgreSQL tests skipped on Windows passed separately. The frontend tests and build passed. |
+| [Current CI for `09e3d5b`](https://github.com/Kishor2220/drive-sentinel/actions/runs/51222045922) | All four jobs passed. Both Windows Python versions ran 130 tests (128 passed, two PostgreSQL skips), including native MJPEG reconnect and the new integration regressions. Each also passed 52 focused tests in three orders. The dedicated PostgreSQL job passed both tests; frontend passed 20 tests and built successfully. The PR test merge `c30e65d` has no file differences from `09e3d5b`. |
 | Physical evidence | No completed two-device rehearsal, physical detection accuracy or live Hall-sensor validation is documented here. Leave these pending until observed. |
 
 **Current work** — A dark first frame used to leave the phone connection untracked. If the phone disconnected and reconnected, a later replay could include images from before the gap. Tracking stream availability before the lighting check fixed the boundary. Dark frames still cannot trigger hand inference.
 
-**Rehearsal result** — The [two new integration checks](../tests/test_plan_b_integration.py) passed locally, including the restart and checkpoint check. All 52 focused checks passed in three orders. The native MJPEG stream test was skipped locally because OpenCV was unavailable. The Windows CI jobs include OpenCV. Consult [PR checks for the current revision](https://github.com/Kishor2220/drive-sentinel/pull/1/checks) before using these results.
+**Synthetic rehearsal result** — The [two new integration checks](../tests/test_plan_b_integration.py) passed locally, including the restart and checkpoint check. All 52 focused checks passed in three orders. The native MJPEG stream test was skipped locally because OpenCV was unavailable, but passed on both Windows CI jobs for `09e3d5b`. No actual classroom-device trial has been performed. Consult [PR checks for the current revision](https://github.com/Kishor2220/drive-sentinel/pull/1/checks) before using these results.
 
 **Next task** — Use the [teacher walkthrough](DEMONSTRATION_GUIDE.md) on the actual laptop and phone. Capture observations privately with the [physical acceptance tracker](PHYSICAL_ACCEPTANCE.md#machine-readable-completion-tracker). If a physical step fails, record its inputs and visible symptom before changing code.
 
@@ -113,7 +114,8 @@ Start with [lighting](../tests/test_lighting.py), [demo and overlap cases](../te
 
 - [x] Verify the lighting regression on both Windows jobs at `8b37b92`.
 - [x] Verify a synthetic pause, resume, gear alert, both simulated pedals, signed export and restart.
-- [ ] Recheck all required jobs for the exact revision used in class.
+- [x] Verify all four PR jobs for application revision `09e3d5be623eb3532b4c83d340954a4887d04355` (run `51222045922`).
+- [ ] Confirm the exact checkout and its checks on the classroom laptop before rehearsal.
 - [ ] Complete the rehearsal on the actual laptop and phone. Check normal driving gestures, short and sustained reaches, occlusion, low light, lost connection and recovery. Record misses, false alerts, ambiguous results and latency by condition.
 - [ ] Repeat the restart and replay check with the actual devices. Verify report completeness and integrity after reopening the session.
 - [ ] Complete the [stationary acceptance checklist](PHYSICAL_ACCEPTANCE.md) and [evaluation record](../AI_EVALUATION_GUIDE.md) privately. Record device setup and commit. Keep the physical Hall-sensor work explicitly pending until tested.
