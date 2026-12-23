@@ -45,7 +45,10 @@ def observations(report):
             raise ValueError("Expected Plan B instructor-zone observations.")
         current = set(zones)
         yield stamp, current - active, state, bool(p.get("review_zones"))
-        active = current
+        # A retrospective two-frame review supplements the live observation.
+        # It cannot end a simultaneous sustained reach on the same or another control.
+        if state != "review_required" or p.get("reason") != "brief_reach":
+            active = current
 
 
 def trials(rows, session):

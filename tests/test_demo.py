@@ -76,3 +76,42 @@ class DemoTests(unittest.TestCase):
                             "\n".join(rows[:5] + rows[8:]), "\n".join(rows[:23])):
                 with self.assertRaises(ValueError):
                     check(io.StringIO(invalid), level)
+
+    def overlapping_reach(self, other_zone):
+        from backend.intervention import ZoneMonitor
+        from tests.test_plan_b import hand
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        now = 1_000_000_000
+        store = Store(tmp.name, clock=lambda: now)
+        self.addCleanup(store.db.close)
+        evidence = Evidence(store, clock=lambda: now)
+        sid = evidence.action("start")["session"]["id"]
+        zones = {"steering": (.2, .2, .4 if other_zone else .8, .8)}
+        if other_zone:
+            zones["gear"] = (.6, .2, .8, .8)
+        monitor = ZoneMonitor(zones)
+        for i in range(1, 8):
+            now += 100_000_000
+            hands = [hand(.3)] + ([hand(.7)] if i in (5, 6) else [])
+            status = monitor.observe(hands, i*100, ["instructor"] * len(hands))
+            frame = make_frame("cabin", i, now, solid(100 + i))
+            evidence.record(frame)
+            evidence.cabin(status, frame)
+        evidence.action("end")
+        report = store.report(sid)
+        self.assertTrue(report["integrity"]["valid"])
+        return report
+
+    def test_brief_second_hand_on_same_wheel_keeps_its_trigger(self):
+        report = self.overlapping_reach(False)
+        triggers = [f["frame_seq"] for e in report["events"]
+                    for f in e.get("replay", []) if f["offset_ms"] == 0]
+        self.assertEqual(triggers, [3, 6])
+
+    def test_brief_gear_review_does_not_restart_ongoing_wheel_alert(self):
+        from tools.score_cabin import observations
+        report = self.overlapping_reach(True)
+        alerts = [zones for _, zones, _, _ in observations(report) if zones]
+        self.assertEqual(alerts, [{"steering"}])

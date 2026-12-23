@@ -97,7 +97,7 @@ class ZoneMonitor:
             # A two-frame observation is only a review candidate. Never lower
             # the three-frame threshold for a suspected intervention.
             if role == "instructor" and streak >= 2 and self.confirmations > 2:
-                brief.update(name for name, n in counts.items() if n == 2)
+                brief.update((tid, name) for name, n in counts.items() if n == 2)
             # A crossing cannot seed the next observation. Preserve independent tracks.
             if not conflict:
                 current[tid] = {"wrist":wrists[i], "counts":counts, "role":role, "role_streak":streak}
@@ -146,7 +146,7 @@ class ZoneMonitor:
             "detected_hands": count, "detection_limit": MAX_HANDS,
             # Legacy telemetry only. Two occupants may show four hands.
             "extra_hands": count > 2, "tracking_ambiguous": ambiguous,
-            "brief_zones": sorted(brief),
+            "brief_zones": sorted({name for _, name in brief}), "brief_tracks": sorted(brief),
             "tracks": output, "instructor_zone": bool(instructor),
             "instructor_zones": ordered(instructor), "review_zones": ordered(review),
             "seat_counts": {role: sum(t["seat_association"] == role for t in output)

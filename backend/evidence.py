@@ -90,7 +90,8 @@ class Evidence:
         if self.brief is None:
             return False
         prior, frame = self.brief
-        zones = sorted(set(prior["brief_zones"]) - confirmed)
+        zones = sorted({name for tid, name in prior["brief_tracks"]
+                        if (tid, name) not in confirmed})
         if zones:
             self._incident(dict(prior, state="review_required", reason="brief_reach",
                                 instructor_zone=False, instructor_zones=[], review_zones=zones,
@@ -105,7 +106,11 @@ class Evidence:
                 return False
             current = {(role, zone) for role in ("instructor_zones", "review_zones")
                        for zone in status.get(role, [])}
-            brief = self._resolve_brief({zone for _, zone in current})
+            # Another wrist may already occupy this zone. Only a continuation
+            # of the same track can supersede its pending two-frame review.
+            continued = {(t["id"], zone) for t in status.get("tracks", [])
+                         if not t["ambiguous"] for zone in t["zones"]}
+            brief = self._resolve_brief(continued)
             usable = (frame is not None and frame.camera == "cabin"
                       and frame.received_ns >= self.segment[1] and 0 < len(frame.jpeg) <= MAX_JPEG)
             if current - self.active_zones and usable:
@@ -115,7 +120,7 @@ class Evidence:
             elif changed or brief:
                 self.store.record_intervention(status)
             self.active_zones = current if usable else set()
-            if usable and status.get("brief_zones"):
+            if usable and status.get("brief_tracks"):
                 self.brief = status, frame
             return brief
 
