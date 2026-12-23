@@ -1,6 +1,8 @@
 # Drive Sentinel
 
-A local examiner dashboard for **stationary mock driving tests**. Milestone 2 adds two OpenCV camera feeds and camera evidence for simulated pedal actions. There is no paid service, cloud deployment, or purchase required.
+A local examiner dashboard for **stationary mock driving tests**. Two cameras support driver identity checks and review of possible instructor reaches. The classroom demo uses simulated brake and clutch buttons. The examiner reviews the evidence and makes the decision.
+
+**New teammate or AI assistant?** Start with the [project handoff](docs/PROJECT_HANDOFF.md) and [contributor guide](AGENTS.md). They cover the frozen scope, fresh checkout, classroom rehearsal, code map, known test failure and finish line. For the active Plan B work, check [PR #1](https://github.com/Kishor2220/drive-sentinel/pull/1) and its current checks. Release measurements below describe earlier builds.
 
 Start with [the Windows examiner runbook](FINAL_DEMO_GUIDE.md), [release measurements](RELIABILITY_REPORT.md), and [independent checkpoint verification](CHECKPOINT_VERIFICATION.md).
 
