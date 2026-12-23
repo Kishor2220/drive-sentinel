@@ -86,3 +86,18 @@ test("review zones remain distinct from suspected reaches and legacy events stil
     review_zones:["brake"] }), "Possible instructor reach · gear, wheel / Seat unknown, review · brake");
   assert.equal(caption({ state:"suspected_intrusion",zone:"wheel" }), "Suspected intrusion · wheel");
 });
+
+import { drawnZone, triggerIndex } from "./workspace.js";
+test("reverse drags, clamping and different driver/cabin coordinate conventions", () => {
+  assert.deepEqual(drawnZone([.7, .9], [.2, .3], true), [.2, .3, .5, .6]);
+  assert.deepEqual(drawnZone([.7, .9], [.2, .3], false), [.2, .3, .7, .9]);
+  assert.deepEqual(drawnZone([-1, .2], [.75, 1.2], false), [0, .2, .75, 1]);
+  assert.equal(drawnZone([.3, .3], [.3, .3], true), null);
+});
+test("replay selects the trigger and brief reaches retain the review label", () => {
+  assert.equal(triggerIndex([{offset_ms:-25}, {offset_ms:0}, {offset_ms:22}]), 1);
+  assert.equal(triggerIndex([{offset_ms:-1}]), -1);
+  assert.equal(category("cabin_replay_saved"), "Camera evidence");
+  assert.equal(describe({kind:"cabin_zone_state_changed",payload:{state:"review_required",
+    reason:"brief_reach",review_zones:["gear"]}}), "Brief reach · review · gear");
+});

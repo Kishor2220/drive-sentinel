@@ -110,6 +110,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             zones = monitoring_zones.load(folder, app.state.driver_tracker.roi)
             app.state.driver_tracker.roi = zones["driver"]
             app.state.intervention = ZoneMonitor(zones["cabin"])
+            app.state.zones_confirmed = False
+            app.state.cabin_seen = False
             app.state.hand_overlay = None
             app.state.intervention_status = {"state":"not_configured", "advisory":True}
             app.state.intervention_audit_key = None
@@ -151,7 +153,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                                                      "detected_hands":None, "pose_status":"unavailable"}
                     key = (state, None, None, None, None, "unavailable")
                     if key != app.state.intervention_audit_key:
-                        app.state.store.record_intervention(app.state.intervention_status)
+                        evidence.cabin(app.state.intervention_status)
                         app.state.intervention_audit_key = key
                 changed()
 
@@ -167,6 +169,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                     reject_observation(frame.camera, quality["detail"])
                     return
                 if frame.camera == "cabin":
+                    app.state.cabin_seen = True
                     update_lighting("cabin", quality, frame)
                 if frame.camera == "driver":
                     with app.state.camera_security_lock:
@@ -265,8 +268,8 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                                      tuple(app.state.intervention_status.get("instructor_zones", [])),
                                      tuple(app.state.intervention_status.get("review_zones", [])),
                                      app.state.intervention_status.get("pose_status"))
-                        if audit_key != app.state.intervention_audit_key:
-                            app.state.store.record_intervention(app.state.intervention_status)
+                        different = audit_key != app.state.intervention_audit_key
+                        if evidence.cabin(app.state.intervention_status, frame, different) or different:
                             app.state.intervention_audit_key = audit_key
                             changed()
                     except LandmarkError as exc:
@@ -276,6 +279,14 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 with app.state.camera_security_lock:
                     try:
                         on_frame(frame)
+                    except sqlite3.DatabaseError:
+                        app.state.storage_error = True
+                        app.state.hand_overlay = None
+                        app.state.intervention.reset()
+                        app.state.intervention_audit_key = None
+                        app.state.intervention_status = {"state":"unavailable", "advisory":True,
+                                                         "detail":"Evidence storage unavailable."}
+                        changed()
                     except Exception:
                         detail = "Camera observation unavailable or inference failed."
                         update_lighting(frame.camera, lighting.unavailable(detail))
@@ -290,6 +301,14 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                         update_liveness(app.state.liveness.tick(camera_available=cameras.get_latest("driver") is not None))
                         app.state.verification.tick()
                     try:
+                        with app.state.camera_security_lock:
+                            if app.state.cabin_seen and cameras.get_latest("cabin") is None:
+                                app.state.intervention.reset()
+                                app.state.intervention_audit_key = None
+                                app.state.hand_overlay = None
+                                evidence.disconnect()
+                                app.state.cabin_seen = False
+                                changed()
                         flushed = evidence.flush()
                     except (OSError, sqlite3.DatabaseError):
                         app.state.storage_error = True
@@ -430,6 +449,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             monitoring_zones.save(folder, config)
+            app.state.zones_confirmed = True
             app.state.observation_boundary_ns = time.monotonic_ns()
             app.state.lighting = {key: lighting.unavailable() for key in ("driver", "cabin")}
             app.state.driver_tracker.roi = body.driver
@@ -469,6 +489,7 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
                 with app.state.camera_security_lock:
                     app.state.observation_boundary_ns = time.monotonic_ns()
                     app.state.frame_guard.last.clear()
+                    app.state.zones_confirmed = False
                     app.state.lighting = {key: lighting.unavailable() for key in ("driver", "cabin")}
                     app.state.intervention.reset()
                     app.state.intervention_status = {"state":"unavailable", "advisory":True}
@@ -574,6 +595,16 @@ def create_app(root=None, serve_ui=True, camera_hub=None, calibration=None, iden
             "X-Receipt-Unix-Ms":str(round(datetime.fromisoformat(frame.received_at).timestamp()*1000)),
             "Cross-Origin-Resource-Policy":"same-origin",
             "X-Content-Type-Options":"nosniff",
+        })
+
+    @app.get("/api/replay/{session_id}/{seq}/{index}")
+    async def replay_image(session_id: str, seq: int, index: int):
+        jpeg = app.state.store.replay_image(session_id, seq, index)
+        if jpeg is None:
+            raise HTTPException(404, "Replay frame missing or inconsistent.")
+        return Response(jpeg, media_type="image/jpeg", headers={
+            "Cache-Control": "no-store", "Cross-Origin-Resource-Policy": "same-origin",
+            "X-Content-Type-Options": "nosniff",
         })
 
     @app.get("/api/evidence/{session_id}/{seq}/{camera}")

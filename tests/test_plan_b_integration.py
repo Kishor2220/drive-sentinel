@@ -88,3 +88,101 @@ class CabinSessionTests(unittest.TestCase):
         for action in ("pause", "resume"):
             self.assertEqual(self.client.post("/api/session/"+action).status_code,200)
         self.assertEqual(self.feed()["intervention"]["consecutive"],1)
+
+    def finish(self):
+        sid = self.client.get("/api/state").json()["session"]["id"]
+        self.assertEqual(self.client.post("/api/session/end").status_code, 200)
+        report = self.client.get("/api/report/" + sid).json()
+        self.assertTrue(report["integrity"]["valid"])
+        self.assertTrue(report["integrity"]["signature_valid"])
+        return sid, report
+
+    def test_demo_buttons_replay_report_and_tampered_jpeg(self):
+        self.feed(False)
+        for _ in range(3):
+            self.feed()
+        trigger = self.hub.latest["cabin"].jpeg
+        for pressed in (True, False):
+            for pedal in ("brake", "clutch"):
+                response = self.client.post("/api/pedal", json={"pedal":pedal, "pressed":pressed})
+                self.assertEqual(response.status_code, 200)
+            time.sleep(.10)
+            self.feed()
+        sid, report = self.finish()
+        self.assertEqual(report["simulated_pedal_presses"], 2)
+        pedals = [e for e in report["events"] if e["kind"].startswith("pedal_")]
+        self.assertEqual(len(pedals), 4)
+        for e in pedals:
+            self.assertEqual(e["payload"]["source"], "simulated")
+            self.assertFalse(e["payload"].get("automatic"))
+        incident, = [e for e in report["events"] if e.get("replay")]
+        frames = incident["replay"]
+        self.assertLess(frames[0]["offset_ms"], 0)
+        self.assertGreater(frames[-1]["offset_ms"], 0)
+        zero, = [f for f in frames if f["offset_ms"] == 0]
+        self.assertEqual(zero["frame_seq"], 4)
+        for frame in frames:
+            self.assertEqual(self.client.get(frame["url"]).status_code, 200)
+        self.assertEqual(self.client.get(zero["url"]).content, trigger)
+        pdf = self.client.get(f"/api/report/{sid}/download.pdf")
+        self.assertEqual(pdf.headers["content-type"], "application/pdf")
+        for field in (b"zone=gear", b"cabin samples=", b"pedal=brake", b"pedal=clutch",
+                      b"source=simulated", b"session_ended"):
+            self.assertIn(field, pdf.content)
+        store = self.client.app.state.store
+        with store.lock, store.db:
+            store.db.execute("UPDATE evidence_jpegs SET jpeg=? WHERE jpeg=?", (b"modified", trigger))
+        self.assertEqual(self.client.get(zero["url"]).status_code, 404)
+        check = self.client.get("/api/report/" + sid).json()["integrity"]
+        self.assertFalse(check["evidence_valid"])
+        self.assertFalse(check["valid"])
+
+    def test_one_frame_ignored_two_frames_reviewed_once(self):
+        self.feed()
+        self.feed(False)
+        self.feed()
+        self.feed()
+        saved = self.hub.latest["cabin"].jpeg
+        self.feed(False)
+        _, report = self.finish()
+        event, = [e for e in report["events"] if e.get("replay")]
+        self.assertEqual(event["payload"]["state"], "review_required")
+        self.assertEqual(event["payload"]["reason"], "brief_reach")
+        self.assertFalse(event["payload"]["instructor_zone"])
+        image, = [f for f in event["replay"] if not f["offset_ms"]]
+        self.assertEqual(self.client.get(image["url"]).content, saved)
+
+    def test_pause_after_second_frame_and_camera_dropout(self):
+        self.feed()
+        self.feed()
+        self.client.post("/api/session/pause")
+        self.client.post("/api/session/resume")
+        for _ in range(3):
+            self.feed()
+        del self.hub.latest["cabin"]
+        for _ in range(40):
+            if not self.client.app.state.cabin_seen:
+                break
+            time.sleep(.025)
+        self.assertFalse(self.client.app.state.cabin_seen)
+        for _ in range(3):
+            self.feed()
+        _, report = self.finish()
+        events = [e for e in report["events"] if e.get("replay")]
+        self.assertEqual(len(events), 3)
+        self.assertEqual([[f["frame_seq"] for f in e["replay"]] for e in events],
+                         [[1,2], [3,4,5], [6,7,8]])
+
+    def test_preflight_requires_both_seats_and_fresh_light(self):
+        def checks():
+            return {item["name"]:item["ok"] for item in self.client.get("/api/readiness").json()["checks"]}
+        self.assertFalse(checks()["Seat association"])
+        for _ in range(3):
+            self.feed(False)
+        self.assertTrue(checks()["Seat association"])
+        self.assertTrue(checks()["Configured zones"])
+        self.client.app.state.zones_confirmed = False
+        self.assertFalse(checks()["Configured zones"])
+        self.feed(dark=True)
+        self.assertFalse(checks()["Lighting"])
+        self.assertFalse(checks()["Seat association"])

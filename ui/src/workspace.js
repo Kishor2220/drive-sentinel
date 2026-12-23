@@ -4,6 +4,7 @@ export const titleCase = (value) =>
     .replace(/^./, (c) => c.toUpperCase());
 export const shortId = (value) => String(value || "").slice(0, 10);
 export function category(kind = "") {
+  if (kind === "cabin_replay_saved") return "Camera evidence";
   if (kind.includes("pedal")) return "Simulated pedal";
   if (kind.includes("identity")) return "Identity";
   if (kind.includes("liveness")) return "Liveness";
@@ -15,6 +16,7 @@ export function category(kind = "") {
   return "Session";
 }
 export function cabinSummary(p) {
+  if (p?.reason === "brief_reach") return "Brief reach · review · " + (p.review_zones || []).join(", ");
   const reaches = p?.instructor_zones || [];
   const unknown = p?.review_zones || [];
   const labels = [];
@@ -29,6 +31,7 @@ export function cabinSummary(p) {
 
 export function describe(event) {
   const p = event.payload || {};
+  if (event.kind === "cabin_replay_saved") return "More frames for incident #" + p.incident_seq;
   if (event.kind === "cabin_zone_state_changed" && p.state) return cabinSummary(p);
   return p.state
     ? titleCase(p.state) + (p.zone ? " · " + p.zone : "")
@@ -126,3 +129,15 @@ export function displayObservations(snapshot, now = Date.now()) {
     next: deadlines.length ? Math.min(...deadlines) : null,
   };
 }
+
+export function drawnZone(start, end, driver) {
+  const [x, y, u, v] = [...start, ...end].map((n) =>
+    Math.round(1000 * Math.max(0, Math.min(1, n))),
+  );
+  if (Math.abs(x-u) < 10 || Math.abs(y-v) < 10) return null;
+  return [Math.min(x,u), Math.min(y,v),
+    driver ? Math.abs(x-u) : Math.max(x,u),
+    driver ? Math.abs(y-v) : Math.max(y,v)].map(n => n / 1000);
+}
+
+export const triggerIndex = (frames) => frames.findIndex(f => f.offset_ms === 0);

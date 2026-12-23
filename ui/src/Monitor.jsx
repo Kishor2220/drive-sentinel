@@ -238,7 +238,7 @@ export function Monitor({ s, run, accept, busy, go, notify }) {
           </button>
         </Panel>
         <Panel title="Simulated inputs" icon={Activity}>
-          <small>Examiner-operated pedal simulator</small>
+          <small>Simulated instructor pedals · click to press, click again to release</small>
           <div className="pedal-row">
             {["brake", "clutch"].map((key) => (
               <button

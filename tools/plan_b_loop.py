@@ -5,7 +5,7 @@ import unittest
 
 MODULES = (
     "tests.test_cabin_tracking", "tests.test_cabin_pose", "tests.test_plan_b",
-    "tests.test_plan_b_integration", "tests.test_score_cabin", "tests.test_monitoring_zones",
+    "tests.test_demo", "tests.test_plan_b_integration", "tests.test_score_cabin", "tests.test_monitoring_zones",
     "tests.test_lighting.LightingIntegrationTests", "tests.test_physical_acceptance",
 )
 

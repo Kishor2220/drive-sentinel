@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Camera, Focus, Ruler } from "lucide-react";
 import { Panel, Confirm } from "./Kit.jsx";
 import { Feed } from "./Feed.jsx";
-import { request } from "./api.js";
-import { titleCase } from "./workspace.js";
+import { useJpeg } from "./useJpeg.js";
+import { mediaPath, request } from "./api.js";
+import { drawnZone, titleCase } from "./workspace.js";
 export function Settings({ s, run, busy, notify, dirty, accept }) {
   const zones = s?.monitoring_zones,
     [draft, setDraft] = useState(null),
@@ -23,6 +24,13 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
   }, [draft, driver, cabin, dirty]);
   const rect = key === "driver" ? config?.driver : config?.cabin?.[key],
     isDriver = key === "driver";
+  const camera = s?.cameras?.[isDriver ? "driver" : "cabin"];
+  const live = useJpeg(camera?.status === "connected" ? mediaPath(camera.url) : null);
+  const origin = useRef(null);
+  const point = (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    return [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height];
+  };
   const coords = rect
     ? isDriver
       ? rect
@@ -31,6 +39,9 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
   const edit = (i, value) => {
     const next = rect.slice();
     next[i] = value;
+    update(next);
+  };
+  const update = (next) => {
     setDraft(
       isDriver
         ? { ...config, driver: next }
@@ -93,7 +104,7 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
             ))}
           </div>
           {preview && (
-            <Feed id={preview} data={s?.cameras?.[preview]} zones={zones} />
+            <Feed id={preview} data={s?.cameras?.[preview]} zones={config} />
           )}
         </Panel>
         <Panel title="Optical calibration" icon={Ruler}>
@@ -116,6 +127,8 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
       <Panel title="Monitoring rectangles" icon={Focus}>
         {config && rect ? (
           <>
+            <p>Check the driver face, steering and gear areas. Select a zone and drag across
+              its live image, then save all zones. Recheck after moving either camera.</p>
             <div className="zone-editor">
               <div>
                 <label>
@@ -129,15 +142,31 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
                     ))}
                   </select>
                 </label>
+                {!live?.image && <p>Waiting for a fresh image. Coordinates are still available.</p>}
                 <svg
+                  preserveAspectRatio="none"
+                  style={{ touchAction: "none", cursor: locked ? "default" : "crosshair" }}
+                  onPointerDown={(e) => {
+                    if (locked || !e.isPrimary || e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    origin.current = point(e);
+                  }}
+                  onPointerMove={(e) => {
+                    if (locked || !origin.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                    const next = drawnZone(origin.current, point(e), isDriver);
+                    if (next) update(next);
+                  }}
+                  onLostPointerCapture={() => { origin.current = null; }}
                   className="geometry"
                   viewBox="0 0 320 180"
                   aria-label="Normalized rectangle preview"
                 >
                   <rect x="0" y="0" width="320" height="180" fill="#081220" />
+                  {live?.image && <image href={live.image} width="320" height="180"
+                    preserveAspectRatio="none" />}
                   <path
                     d="M80 0v180m80-180v180m80-180v180M0 45h320M0 90h320M0 135h320"
-                    stroke="#26374b"
+                    stroke="#ffffff33"
                   />
                   <rect
                     x={coords[0] * 320}
@@ -174,6 +203,12 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
                     </label>
                   ))}
                 </div>
+                {["steering", "gear"].filter(n => !Object.hasOwn(config.cabin, n)).map(n =>
+                  <button key={n} disabled={locked || Object.keys(config.cabin).length >= 12}
+                    onClick={() => {
+                      setDraft({ ...config, cabin: { ...config.cabin, [n]: [0, 0, 0, 0] } });
+                      choose(n);
+                    }}>Draw {n} zone</button>)}
                 <label>
                   New cabin zone name
                   <input
@@ -234,16 +269,18 @@ export function Settings({ s, run, busy, notify, dirty, accept }) {
               </button>
               <button
                 className="primary"
-                disabled={locked || !draft}
+                disabled={locked || !config}
                 onClick={() =>
                   run(async () => {
                     if (
-                      [draft.driver, ...Object.values(draft.cabin)].some((r) =>
+                      [config.driver, ...Object.values(config.cabin)].some((r) =>
                         r.some((n) => !Number.isFinite(n)),
                       )
                     )
                       throw Error("Enter every coordinate.");
-                    await request("/api/cameras/zones", draft);
+                    if (Object.values(config.cabin).some(([x,y,u,v]) => x >= u || y >= v))
+                      throw Error("Draw each cabin rectangle before saving.");
+                    await request("/api/cameras/zones", config);
                     accept(await request("/api/state"));
                     setDraft(null);
                     notify("Monitoring zones saved", "green");

@@ -40,7 +40,22 @@ def inspect(state, folder, connected):
     check("Examiner access",True,lambda:True,"Sign in again using the current runtime credential.")
     check("WebSocket client",True,lambda:connected,"Reconnect the live dashboard.")
     check("Selected candidate",True,lambda:state.identity_monitor.candidate_id,"Select a consented enrolled candidate.")
-    check("Configured zones",True,lambda:state.intervention.zones and all(v>0 for v in state.driver_tracker.roi[2:]),"Configure valid normalized cabin and driver zones.")
+    check("Configured zones", True, lambda: state.zones_confirmed
+          and {"steering", "gear"}.issubset(state.intervention.zones)
+          and all(v > 0 for v in state.driver_tracker.roi[2:]),
+          "Check the face, steering and gear rectangles on the live views. Save zones after reconnecting.")
+    check("Lighting", True, lambda: all(state.cameras.get_latest(k) is not None
+          and state.lighting[k]["usable"] for k in ("driver", "cabin")),
+          "Use even light on the face and controls. Clear glare and check both views.")
+    def seats_visible():
+        obs = state.intervention_status
+        counts = obs.get("seat_counts", {})
+        return (state.cameras.get_latest("cabin") is not None
+                and obs.get("pose_status") == "observed"
+                and not obs.get("tracking_ambiguous")
+                and all(counts.get(role, 0) for role in ("driver", "instructor")))
+    check("Seat association", True, seats_visible,
+          "Check the pose model and driver side in the image. Show both occupants' wrists for several frames.")
     check("Optical calibration",False,lambda:all(state.evidence.cal.get(k) for k in ("driver","cabin")),
           "Measure delay and uncertainty to enable capture-time estimates.")
     return {"ready":all(c["ok"] for c in checks if c["required"]), "checks":checks}

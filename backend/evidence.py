@@ -8,6 +8,7 @@ import threading
 import time
 from uuid import uuid4
 
+from . import replay
 from .store import Conflict
 
 CAMERAS = ("driver", "cabin")
@@ -61,6 +62,10 @@ class Evidence:
         self.lock = threading.RLock()
         self.frames = {cam:deque(maxlen=100) for cam in CAMERAS}
         self.pending = {}
+        self.replays = {}
+        self.replay_start = 0
+        self.brief = None
+        self.active_zones = set()
         self.segment = None                         # (session id, start monotonic, elapsed base)
         # Wait for delayed receipt when calibration predicts that an in-window exposure arrives later.
         self.grace = WINDOW_NS + 250_000_000 + max((c.delay_ms*1_000_000 for c in self.cal.values() if c),default=0)
@@ -72,13 +77,80 @@ class Evidence:
             if self.segment and frame.received_ns >= self.segment[1]:
                 self.frames[frame.camera].append(frame)
 
+    def _incident(self, status, frame):
+        trigger = frame.received_ns
+        frames = replay.sample([f for f in self.frames["cabin"]
+                                if f.received_ns >= self.replay_start], trigger)
+        frames.append(frame)
+        seq = self.store.record_intervention(status, frames)
+        if seq and len(self.replays) < replay.MAX_PENDING:
+            self.replays[seq] = trigger
+
+    def _resolve_brief(self, confirmed):
+        if self.brief is None:
+            return False
+        prior, frame = self.brief
+        zones = sorted(set(prior["brief_zones"]) - confirmed)
+        if zones:
+            self._incident(dict(prior, state="review_required", reason="brief_reach",
+                                instructor_zone=False, instructor_zones=[], review_zones=zones,
+                                consecutive=2, zone=zones[0]), frame)
+        self.brief = None
+        return bool(zones)
+
+    def cabin(self, status, frame=None, changed=True):
+        """Process every observation, even if the dashboard state is unchanged."""
+        with self.lock:
+            if not self.segment:
+                return False
+            current = {(role, zone) for role in ("instructor_zones", "review_zones")
+                       for zone in status.get(role, [])}
+            brief = self._resolve_brief({zone for _, zone in current})
+            usable = (frame is not None and frame.camera == "cabin"
+                      and frame.received_ns >= self.segment[1] and 0 < len(frame.jpeg) <= MAX_JPEG)
+            if current - self.active_zones and usable:
+                self._incident(status, frame)
+            elif current - self.active_zones and changed:
+                self.store.record_intervention(dict(status, image_unavailable=True))
+            elif changed or brief:
+                self.store.record_intervention(status)
+            self.active_zones = current if usable else set()
+            if usable and status.get("brief_zones"):
+                self.brief = status, frame
+            return brief
+
+    def disconnect(self):
+        with self.lock:
+            if self.segment:
+                self.cabin({"state":"unavailable", "reason":"camera_disconnected"})
+                self._finish_replays(self.clock(), True)
+            # Keep the pedal matching buffer intact across a brief outage.
+            self.replay_start = self.clock()
+
+    def _finish_replays(self, now, force):
+        completed = False
+        for seq, trigger in list(self.replays.items()):
+            if not force and now < trigger + replay.SPAN:
+                continue
+            frames = replay.sample([f for f in self.frames["cabin"] if f.received_ns <= now],
+                                   trigger, after=True)
+            if frames:
+                self.store.finish_replay(self.segment[0], seq, trigger, frames)
+            del self.replays[seq]
+            completed = True
+        return completed
+
     def action(self, action):
         with self.lock:
             if action in ("pause","end") and self.segment:
+                self._resolve_brief(set())
                 self.flush(force=True, cutoff=self.clock())
             result = self.store.transition(action)
             if action in ("start","resume"):
+                self.active_zones.clear()
+                self.brief = None
                 self.segment = (result["session"]["id"],self.store.anchor,self.store.current()["elapsed_ms"])
+                self.replay_start = self.segment[1]
                 for frames in self.frames.values():
                     frames.clear()
             elif action in ("pause","end"):
@@ -102,7 +174,7 @@ class Evidence:
     def flush(self, force=False, cutoff=None):
         with self.lock:
             now = self.clock() if cutoff is None else cutoff
-            completed = False
+            completed = self._finish_replays(now, force)
             for seq, (event_ns, segment) in list(self.pending.items()):
                 if not force and now < event_ns + self.grace:
                     continue
