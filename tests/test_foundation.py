@@ -267,16 +267,16 @@ class FoundationTests(unittest.TestCase):
     def test_cabin_zone_requires_consecutive_hand_frames(self):
         zone = ZoneMonitor(confirmations=2)
         hand = [type("P", (), {"x":.5,"y":.5})()] * 21
-        self.assertEqual(zone.observe([hand])["state"], "clear")
+        self.assertEqual(zone.observe([hand])["state"], "observing")
         result = zone.observe([hand])
-        self.assertEqual(result["state"], "suspected_intrusion")
+        self.assertEqual(result["state"], "review_required")
         self.assertEqual(result["ownership"], "uncertain")
 
     def test_cabin_zone_reports_configured_zone_without_claiming_ownership(self):
         zone = ZoneMonitor(zones={"gear": (.70, .40, .95, .95)}, confirmations=1)
         hand = [type("P", (), {"x":.8,"y":.7})()] * 21
         result = zone.observe([hand])
-        self.assertEqual((result["state"], result["zone"], result["ownership"]), ("suspected_intrusion", "gear", "uncertain"))
+        self.assertEqual((result["state"], result["zone"], result["ownership"]), ("review_required", "gear", "uncertain"))
         self.assertTrue(result["advisory"])
 
     def test_pedal_adapter_debounces_and_preserves_simulated_source(self):
@@ -295,6 +295,7 @@ class FoundationTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *args): pass
             def execute(self, *args): calls.append(args)
+            def fetchone(self): return (True,)
         class Conn:
             def __enter__(self): return self
             def __exit__(self, *args): pass
@@ -302,7 +303,7 @@ class FoundationTests(unittest.TestCase):
         report = {"session":{"id":"s", "status":"ended"}, "events":[{"seq":1,"hash":"h"}],
                   "integrity":{"valid":True, "signature_valid":True}}
         self.assertEqual(PostgresSync("postgresql://local", connect=lambda _:Conn()).sync_report(report)["events"], 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_postgres_sync_rejects_unverified_or_running_reports(self):
         sync = PostgresSync("postgresql://local", connect=lambda _:None)

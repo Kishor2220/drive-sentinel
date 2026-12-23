@@ -8,6 +8,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+from . import replay
 from .privacy import protect, unprotect, decode_vector
 
 from cryptography.exceptions import InvalidSignature
@@ -202,16 +203,63 @@ class Store:
                     "progress": status.get("progress", 0), "advisory": True,
                 })
 
-    def record_intervention(self, status):
+    def record_intervention(self, status, frames=()):
         """Record state transitions, never a per-frame biometric trace."""
         with self.lock, self.db:
             active = self.current()
             if active and active["status"] == "running":
-                self.append(active["id"], "cabin_zone_state_changed", self.elapsed(active), {
+                payload = {
                     "state": status.get("state"), "zone": status.get("zone"),
-                    "detected_hands": status.get("detected_hands", 0),
+                    "detected_hands": status.get("detected_hands"),
+                    "extra_hands": status.get("extra_hands"),
+                    "instructor_zone": status.get("instructor_zone"),
+                    "reason": status.get("reason"),
+                    "instructor_zones": status.get("instructor_zones", []),
+                    "review_zones": status.get("review_zones", []),
+                    "pose_status": status.get("pose_status"),
                     "consecutive": status.get("consecutive", 0), "ownership": "uncertain", "advisory": True,
-                })
+                }
+                if status.get("image_unavailable"):
+                    payload["image_unavailable"] = True
+                if frames:
+                    payload["frames"] = replay.manifest(frames, frames[-1].received_ns)
+                seq, _ = self.append(active["id"], "cabin_zone_state_changed", self.elapsed(active), payload)
+                self._insert_replay(active["id"], seq, frames)
+                return seq
+
+    def _insert_replay(self, sid, seq, frames):
+        # The existing evidence table is keyed by session, event and media slot.
+        self.db.executemany("INSERT INTO evidence_jpegs VALUES(?,?,?,?)",
+                            ((sid, seq, f"replay_{i}", f.jpeg) for i, f in enumerate(frames)))
+
+    def finish_replay(self, sid, incident_seq, trigger, frames):
+        with self.lock, self.db:
+            row = self.current()
+            if not row or row["status"] != "running" or row["id"] != sid:
+                raise Conflict("Replay belongs to a different session.")
+            seq, _ = self.append(sid, "cabin_replay_saved", self.elapsed(row), {
+                "incident_seq": incident_seq, "frames": replay.manifest(frames, trigger)})
+            self._insert_replay(sid, seq, frames)
+
+    def replay_image(self, sid, seq, index):
+        if not 0 <= index < 13:
+            return None
+        with self.lock:
+            row = self.db.execute(
+                "SELECT e.body,e.hash,m.jpeg FROM events e JOIN evidence_jpegs m "
+                "ON m.session_id=e.session_id AND m.pedal_seq=e.seq "
+                "WHERE e.session_id=? AND e.seq=? AND m.camera=?",
+                (sid, seq, f"replay_{index}")).fetchone()
+            if not row:
+                return None
+            try:
+                body = json.loads(row["body"])
+                if (digest(body) == row["hash"] and body["session_id"] == sid and body["seq"] == seq
+                        and body["kind"] in ("cabin_zone_state_changed", "cabin_replay_saved")
+                        and body["payload"]["frames"][index]["sha256"] == hashlib.sha256(row["jpeg"]).hexdigest()):
+                    return row["jpeg"]
+            except (TypeError, ValueError, KeyError, IndexError):
+                return None
 
     def elapsed(self, row, now=None):
         if row["status"] == "running" and self.anchor is not None:
@@ -317,6 +365,7 @@ class Store:
             self.append(id,"camera_evidence_linked",self.elapsed(row),{"pedal_seq":seq,"links":links})
 
     def attach_evidence(self, events, row):
+        replay.attach(events, row["id"])
         links = {}
         for event in events:
             p = event.get("payload")
@@ -378,6 +427,8 @@ class Store:
                     return False
             if cameras != {"driver","cabin"}:
                 return False
+        if not replay.expected_media(events, expected):
+            return False
         actual = {(r["pedal_seq"],r["camera"]):hashlib.sha256(r["jpeg"]).hexdigest()
                   for r in self.db.execute("SELECT pedal_seq,camera,jpeg FROM evidence_jpegs WHERE session_id=?",(id,))}
         return expected == actual and (seen == pending or self.db.execute("SELECT status FROM sessions WHERE id=?", (id,)).fetchone()[0] != 'ended')

@@ -19,7 +19,7 @@ import {
   Empty,
   FetchState,
 } from "./Kit.jsx";
-import { elapsed, localTime, point, request } from "./api.js";
+import { elapsed, localTime, mediaPath, point, request } from "./api.js";
 import { useResource } from "./useResource.js";
 import {
   category,
@@ -27,6 +27,7 @@ import {
   filterSessions,
   shortId,
   titleCase,
+  triggerIndex,
 } from "./workspace.js";
 import { eventEvidence, basisLabel, ms } from "./camera.js";
 const cats = [
@@ -170,6 +171,7 @@ function quality(e) {
     [
       "uncertain",
       "suspected_intrusion",
+      "review_required",
       "suspected_spoof",
       "mismatch",
     ].includes(e.payload?.state)
@@ -177,6 +179,53 @@ function quality(e) {
     return "Review";
   return "Recorded";
 }
+function Replay({ frames }) {
+  const trigger = triggerIndex(frames);
+  const [index, seek] = useState(trigger);
+  const started = useRef(false);
+  const [playing, play] = useState(false);
+  const [failed, fail] = useState(null);
+  const current = frames[index];
+  const url = mediaPath(current?.url);
+  useEffect(() => {
+    if (!playing) return;
+    if (index >= frames.length - 1) {
+      play(false);
+      return;
+    }
+    const timer = setTimeout(() => seek(index + 1), 500);
+    return () => clearTimeout(timer);
+  }, [index, playing, frames.length]);
+  if (!current || trigger < 0) return <p>Trigger image unavailable.</p>;
+  return (
+    <div>
+      <h3>Cabin replay</h3>
+      {url && failed !== url ?
+        <img key={url} style={{width:"100%", maxHeight:360, objectFit:"contain"}}
+          src={url} alt={"Cabin sample " + (index + 1)}
+          onError={() => { fail(url); play(false); }} /> :
+        <p role="alert">This image is missing or could not be verified.</p>}
+      <p>Sample {index + 1} of {frames.length} · {index === trigger ? "Trigger" :
+        (current.offset_ms > 0 ? "+" : "") + (current.offset_ms / 1000).toFixed(3) + " s"}
+        {" "}· camera receipt time</p>
+      {frames.length > 1 && <>
+        <input type="range" min="0" max={frames.length - 1} value={index}
+          aria-label="Cabin replay frame" style={{width:"100%"}}
+          onChange={e => { play(false); started.current = true; seek(Number(e.target.value)); }} />
+        <div className="actions">
+          <button onClick={() => {
+            if (!playing && (!started.current || index === frames.length - 1)) seek(0);
+            started.current = true;
+            play(!playing);
+          }}>{playing ? "Pause" : "Play samples"}</button>
+          <button onClick={() => { play(false); seek(trigger); }}>Trigger frame</button>
+        </div>
+        <small>Sampled images · two per second during playback. Actual gaps vary.</small>
+      </>}
+    </div>
+  );
+}
+
 function Photo({ item, zoom }) {
   const [failed, set] = useState(false);
   return (
@@ -526,7 +575,12 @@ export function Records({
                       />
                     ))}
                   </div>
-                  {!links.length && (
+                  {!!event.replay?.length && (
+                    report?.integrity.valid && checked
+                      ? <Replay key={event.hash} frames={event.replay} />
+                      : <p>Refresh and verify this session to review the images.</p>
+                  )}
+                  {!links.length && !event.replay?.length && (
                     <p>No camera evidence linked to this event.</p>
                   )}
                 </Panel>

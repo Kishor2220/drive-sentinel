@@ -5,6 +5,8 @@ from io import BytesIO
 import numpy as np
 from PIL import Image
 
+from .lighting import thumbnail
+
 
 class FrameGuard:
     def __init__(self):
@@ -24,9 +26,11 @@ class FrameGuard:
             # Decode before retaining evidence. A header alone cannot prove completeness.
             image.load()
             thumb = np.asarray(image.convert("L").resize((32,24)), dtype=np.int16)
+            exposure = thumbnail(image)
         anchor, since = thumb, stamp
         if old and stamp-old[0] <= 2_000_000_000 and np.abs(thumb-old[3]).mean() < .12:
             anchor, since = old[3], old[4]
         self.last[frame.camera] = (stamp, frame.seq, fingerprint, anchor, since)
         if stamp-since >= 3_000_000_000:
             raise ValueError("Scene motion is indeterminate")
+        return exposure

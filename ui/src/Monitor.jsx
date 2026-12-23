@@ -13,7 +13,7 @@ import { Panel, Badge, Fact, Confirm, Timeline, Jump } from "./Kit.jsx";
 import { Feed } from "./Feed.jsx";
 import { identitySummary, selectedCandidateLabel } from "./identity.js";
 import { livenessSummary } from "./liveness.js";
-import { titleCase, shortId } from "./workspace.js";
+import { titleCase, shortId, cabinSummary } from "./workspace.js";
 import { request, elapsed } from "./api.js";
 import { useResource } from "./useResource.js";
 
@@ -193,8 +193,22 @@ export function Monitor({ s, run, accept, busy, go, notify }) {
               ) : (
                 <>
                   <Hand size={14} />
-                  {titleCase(cabin?.state)} ·{" "}
-                  {cabin?.zone || "No observed zone"} · Ownership unconfirmed
+                  {cabinSummary(cabin)} ·{" "}
+                  {cabin?.detected_hands ?? "—"} visible hands (max 4) ·{" "}
+                  {cabin?.seat_counts ? `Seat estimates: D ${cabin.seat_counts.driver}, I ${cabin.seat_counts.instructor}, ? ${cabin.seat_counts.uncertain} · ` : ""}
+                  Pose: {titleCase(cabin?.pose_status || "not_configured")} · Ownership unconfirmed
+                </>
+              )}
+            </div>
+            <div className="feed-caption" aria-live="polite">
+              <Activity size={14} />
+              {s?.lighting?.[key]?.state === "no_extreme_exposure" ? (
+                <>Lighting: no extreme exposure detected</>
+              ) : (
+                <>
+                  Lighting: {titleCase(s?.lighting?.[key]?.state || "unavailable")}
+                  {s?.lighting?.[key]?.scope === "face" ? " (face)" : ""}
+                  {s?.lighting?.[key]?.detail ? " · " + s.lighting[key].detail : ""}
                 </>
               )}
             </div>
@@ -224,7 +238,7 @@ export function Monitor({ s, run, accept, busy, go, notify }) {
           </button>
         </Panel>
         <Panel title="Simulated inputs" icon={Activity}>
-          <small>Examiner-operated pedal simulator</small>
+          <small>Simulated instructor pedals · click to press, click again to release</small>
           <div className="pedal-row">
             {["brake", "clutch"].map((key) => (
               <button

@@ -39,7 +39,7 @@ const groups = {
   "Database and storage": ["SQLite", "Storage reserve"],
   "Security and signing": ["Signing key", "Examiner access"],
   "Live connection": ["WebSocket client"],
-  "Monitoring zones": ["Configured zones"],
+  "Monitoring zones": ["Configured zones", "Lighting", "Seat association"],
   Calibration: ["Optical calibration"],
 };
 const names = {
@@ -247,7 +247,7 @@ export function Overview({ s, go }) {
               <Badge tone={pending.length ? "amber" : "green"}>
                 {pending.length
                   ? pending.length + " required checks pending"
-                  : "Ready for examination"}
+                  : "Ready for mock test"}
               </Badge>
               <ul className="checks-mini">
                 {pending.slice(0, 4).map((c) => (
